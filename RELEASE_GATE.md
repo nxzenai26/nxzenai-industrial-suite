@@ -1,37 +1,36 @@
-# Release Gate — NxZenAI Industrial Suite
+# Release gate — NxZenAI Industrial Suite
 
-## Verdict
+## Decisions
 
-**GO for a supervised local pilot with synthetic/non-confidential data.**  
-**NO-GO for enterprise or public production deployment.**
+**Supervised local pilot: GO**, with the controls below.
+**Enterprise/public production: NO-GO.**
 
-## Passed evidence
+## Evidence supporting local pilot
 
-- 17/17 regression tests and 12/12 clean-room workflow stages.
-- RBAC and maker-checker enforcement for document and requisition approvals.
-- Original document and production-source fingerprints retained.
-- Exactly-once receipt and consumption posting under committed retries.
-- Concurrent duplicate receipt import produced one stock posting.
-- Failed imports remain visible with source and correlation identifiers.
-- SQLite backup API restoration into a new disposable suite preserved documents, stock, actions and integration history.
-- Real Chromium/Playwright acceptance completed 54/54 checks across desktop and tablet layouts.
-- Static Python/JavaScript validation and secret-free archive inspection.
+- 29/29 automated API/launchpad tests passed; the original 27-test baseline remains green.
+- 12/12 clean-room business/integration stages passed, including backup/restore and restart persistence.
+- 125/125 live Chromium checks passed across four suites with desktop/tablet screenshots and zero reported issues; the suite-wide smoke run recorded zero console/page errors.
+- Maker-checker, negative authorization, invalid input, source fingerprint, idempotent retry, concurrent receipt import and failed-integration visibility were exercised.
+- Clean extraction starts and authenticates all eight products using disposable state; archive exclusions are inspected automatically.
+- Python/JavaScript syntax and installed Python dependency consistency passed.
 
-## Required pilot controls
+## Mandatory pilot controls
 
-- Bind services to localhost or an approved isolated network only.
-- Use non-confidential data and separate named users.
-- Keep integration keys and generated credentials outside source control and logs.
-- Back up all three databases as one recovery set before upgrades.
-- Reconcile every failed integration through the application; never edit ledgers or inbox records directly.
-- Assign an operator to monitor stock balances and maker-checker decisions during the pilot.
+- Bind to localhost or an approved isolated network and use synthetic/non-confidential data.
+- Use separate named accounts and preserve maker-checker separation; do not share admin credentials.
+- Store integration keys and credentials outside source control and logs.
+- Back up product databases as one coordinated recovery set before upgrades.
+- Reconcile every failed integration in InventoryIQ; never edit ledger/inbox rows directly.
+- Keep qualified humans authoritative for procurement, quality, maintenance, energy and competency decisions.
 
-## Open release blockers for enterprise deployment
+## Enterprise release blockers
 
-- No centralized SSO, MFA, tenant isolation, managed secret rotation or mTLS.
-- No distributed transaction across the separate SQLite services.
-- No durable asynchronous transport/backoff for source outages before inbox creation.
-- No penetration test, dependency/SBOM assessment, production load benchmark or operational monitoring stack.
-- No representative OCR accuracy study or validated MES/ERP adapters.
-- Full WCAG conformance, screen-reader coverage and touch-device interaction testing have not been executed.
-- No certified retention, disaster-recovery RPO/RTO, deployment rollback or customer SLA evidence.
+- No centralized SSO/MFA, tenant isolation, managed secrets rotation, TLS termination or mTLS service identity.
+- SQLite/single-host deployment has no HA, managed migration discipline, distributed transaction or durable event transport/backoff.
+- No independent penetration test, threat-model signoff, SBOM/vulnerability attestation, load/soak benchmark or production observability/on-call evidence.
+- No certified backup RPO/RTO, multi-site disaster recovery, deployment rollback exercise, retention/legal-hold policy or customer SLA.
+- No representative OCR accuracy study, validated supplier/tax corpus, certified MES/ERP/QMS/CMMS/EMS adapters or production data-quality program.
+- No validated computer-vision defect model, failure/RUL model, measured energy-savings study or external Studio integration.
+- Full WCAG conformance, screen-reader testing and physical touch-device certification remain unverified.
+
+These blockers cannot honestly be resolved or verified within this checkpoint’s 150-minute timebox.

@@ -27,5 +27,6 @@ node_modules/
 acceptance-evidence/
 checkpoint-evidence/
 checkpoint2-evidence/
+final-evidence/
 dist/
 .DS_Store

@@ -1,5 +1,6 @@
-"""Optional first-run synthetic demo setup for three local NxZenAI services."""
+"""Optional synthetic setup for the three products with real integration contracts."""
 from pathlib import Path
+import os
 import httpx
 ROOT=Path(__file__).resolve().parent
 
@@ -10,8 +11,10 @@ def client(name,port):
     return c
 
 def main():
+    reviewer_password=os.getenv('NXZENAI_DEMO_REVIEWER_PASSWORD')
+    if not reviewer_password:
+        raise SystemExit('Set NXZENAI_DEMO_REVIEWER_PASSWORD to a non-displayed local demo password.')
     doc=client('docflow',8101)
-    reviewer_password='DemoReviewerPass!2026'
     user=doc.post('/api/auth/users',json={'username':'reviewer1','password':reviewer_password,'role':'reviewer'})
     if user.status_code not in (200,409):user.raise_for_status()
     doc_reviewer=httpx.Client(base_url='http://127.0.0.1:8101',timeout=15)
@@ -40,8 +43,8 @@ def main():
         response=inv.post('/api/integrations/docflow/import',json={'document_id':grn['id']})
         if response.status_code==409:print('GRN stock receipt already imported')
         else:response.raise_for_status();print('Approved DocFlow GRN imported to InventoryIQ:',response.json())
-    user=inv.post('/api/auth/users',json={'username':'reviewer1','password':'DemoReviewerPass!2026','role':'reviewer'})
+    user=inv.post('/api/auth/users',json={'username':'reviewer1','password':reviewer_password,'role':'reviewer'})
     if user.status_code not in (200,409):user.raise_for_status()
-    print('\nSynthetic demo ready. Demo reviewer: reviewer1 / DemoReviewerPass!2026 (local-only, change/remove before real use).')
+    print('\nSynthetic connected demo ready. Reviewer account: reviewer1 (password was not displayed or logged).')
     print('No real industrial documents or confidential customer data are needed.')
 if __name__=='__main__':main()

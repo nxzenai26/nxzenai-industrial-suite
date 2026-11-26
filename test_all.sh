@@ -6,3 +6,5 @@ for app in docflow industrial-copilot inventoryiq qualityvision knowledge-assist
   echo "\n=== Testing $app ==="
   (cd "$app" && python -m pytest -q tests)
 done
+echo "\n=== Testing suite launchpad ==="
+python -m pytest -q tests/test_portal.py

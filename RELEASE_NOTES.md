@@ -1,24 +1,26 @@
-# NxZenAI Industrial Suite — Final Local Pilot Release
+# NxZenAI Industrial Suite — final checkpoint release notes
 
-## Verified additions
+Date: 2026-11-26
 
-- Unified navy navigation and light workspace treatment across the three applications, with desktop/tablet breakpoints and visible keyboard focus.
-- Accessible modal confirmations replace browser prompts for DocFlow decisions, inventory movements and requisition decisions.
-- Frontend controls reflect the authenticated role; backend authorization remains authoritative.
-- DocFlow evidence view links the retained original and displays its SHA-256 fingerprint.
-- Copilot exposes explicit batch/line/shift selection, filter-aware exports, source provenance and persistent action history.
-- InventoryIQ exposes movement actors, replenishment inputs, approved-requisition exclusions and committed/failed integration reconciliation records.
-- Concurrent receipt imports, committed retries, failed retries and exact stock balances are verified in disposable databases.
-- All three databases were backed up with SQLite's backup API and restored into a second disposable suite before persistence checks.
+## Delivered
 
-## Verification
+- Eight independently runnable products plus a responsive launchpad on ports 8100–8108.
+- Launchpad service-health status, clear application switching, synthetic-demo label and separate-authentication disclosure.
+- A consistent dark-navy/light-workspace product language retained across desktop and tablet layouts.
+- Reproducible fictional company scenario and deterministic maintenance, energy, SOP, image and training evidence assets.
+- A guided journey that distinguishes the two real HTTP integrations from five independent contextual examples.
+- Package inspection and clean-start verifier for all eight extracted services and the launchpad.
+- Final API, clean-room integration, Chromium, syntax and dependency verification.
 
-- Regression: 17/17 tests passed.
-- Clean-room workflow: 12/12 stages passed.
-- Static Python and JavaScript checks: passed.
-- Database backup/restore and application restart: passed.
-- Live browser workflow: not tested because Playwright/Selenium was unavailable. The executable script is `tests/live_browser_acceptance.mjs`.
+## Confirmed defects fixed in this checkpoint
 
-## Scope
+- The optional demo loader contained and displayed a fixed reviewer password. It now requires a silent password and never prints it.
+- The launchpad had hard-coded links without health/error state or an accurate authentication disclosure. It now reports bounded read-only health and explicit account boundaries.
+- Browser acceptance did not independently cover launchpad health, all-eight authentication, suite switching, console errors and keyboard focus in one run. A disposable Chromium smoke suite now does.
+- Release documentation and matrices described only the original three-product release. They now cover all eight products and the final package.
 
-This is a supervised local industrial pilot using isolated or synthetic data. It is not approved for public exposure, confidential production data, enterprise deployment, or autonomous purchasing/payment.
+No product analytics were relabeled as AI beyond their verified implementation.
+
+## Compatibility and scope
+
+Existing product databases, credential files, uploaded records and checkpoint commits are unchanged. No migration is introduced. The release remains local-pilot software; see `RELEASE_GATE.md` for production blockers.

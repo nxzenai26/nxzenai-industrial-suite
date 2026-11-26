@@ -1,0 +1,8 @@
+{
+  "name": "nxzenai-industrial-suite-acceptance",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Local Chromium acceptance harness dependencies",
+  "devDependencies": {"playwright": "1.65.1"},
+  "scripts": {"check": "node --check tests/live_browser_acceptance.mjs && node --check tests/live_expansion_acceptance.mjs && node --check tests/live_checkpoint2_acceptance.mjs && node --check tests/live_suite_smoke.mjs"}
+}

@@ -1,0 +1,5 @@
+SYNTHETIC TRAINING EVIDENCE
+
+Learner reviewed the PRESS-01 vibration observations for BATCH-42, confirmed timestamps and units, identified the 30.00 mm/s statistical anomaly, and documented that the signal requires qualified human diagnosis. No failure date or remaining useful life was inferred.
+
+Assumptions: the dataset is a controlled training example; sensor calibration and production causality were not independently validated.

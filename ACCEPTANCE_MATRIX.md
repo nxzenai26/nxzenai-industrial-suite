@@ -1,24 +1,52 @@
-# Final Acceptance Matrix
+# Final release acceptance matrix
 
-| # | Criterion | Status | Evidence / limitation |
-|---:|---|---|---|
-| 1 | DocFlow business workflows | PASS | PO/GRN/invoice, matching and retained originals in regression and clean-room checks |
-| 2 | Industrial Copilot workflows | PASS | Production upload, KPI/OEE, exact filters/export and action history verified |
-| 3 | InventoryIQ workflows | PASS | Ledger, consumption, forecast, replenishment and requisition workflow verified |
-| 4 | Cross-product integration | PASS | Authenticated versioned APIs; receipt and production posting verified |
-| 5 | Role permissions | PASS | Negative API tests plus live reviewer/operator checks |
-| 6 | Maker-checker approvals | PASS | Creator self-approval rejected for documents and requisitions |
-| 7 | Transaction/idempotency integrity | PASS | Concurrent receipt and committed retry applied stock exactly once |
-| 8 | Source-document evidence | PASS | Original bytes and SHA-256 survived restart and restore |
-| 9 | Forecast/replenishment correctness | PASS | Inputs and independently calculated reorder evidence verified |
-| 10 | Live-browser usability | PASS | Real Chromium/Playwright clean-room journey completed 54/54 checks with no unexpected page or console errors |
-| 11 | Responsive layout | PASS | Desktop 1440×1000 and tablet 768×1024 screenshots captured for every product; no page-level horizontal overflow |
-| 12 | Basic control accessibility | PASS | Visible controls had programmatic accessible names; keyboard/focus semantics inspected in Chromium. Full WCAG/screen-reader conformance remains NOT TESTED |
-| 13 | Persistence after restart | PASS | Stock 83, source evidence, closed action and inbox IDs restored |
-| 14 | Concurrency behavior | PASS | Two simultaneous receipt imports returned one commit and one replay |
-| 15 | Backup and restoration | PASS | SQLite backups restored into a second disposable three-service suite |
-| 16 | Packaging and clean-start operation | PASS | Clean-room services and inspected secret-free archive |
-| 17 | Production-security readiness | FAIL | Missing MFA/SSO, secret rotation, mTLS, pen test and production operations controls |
-| 18 | Enterprise deployment readiness | FAIL | Local SQLite architecture and unverified scale/DR/browser/security controls |
+Date: 2026-11-26. PASS means the behavior was executed against a disposable database and, where stated, a real Chromium session. Code presence alone is not PASS.
 
-Local-pilot readiness does not imply enterprise deployment readiness.
+## Product matrix
+
+| Product | Backend | UI workflow | Auth/permissions | Calculations | Persistence | Errors/invalid input | Auditability | Export/report | Browser | Responsive |
+|---|---|---|---|---|---|---|---|---|---|---|
+| DocFlow | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| Industrial Copilot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| InventoryIQ | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| QualityVision | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| Knowledge Assistant | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NOT TESTED | PASS | PASS |
+| Predictive Maintenance | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| Energy Intelligence | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| Industrial Training Hub | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NOT TESTED | PASS | PASS |
+
+Knowledge evidence download/query history and Training dataset download/progress views work, but no aggregate CSV/PDF management-report export exists; export/reporting is therefore not converted into PASS.
+
+## Suite matrix
+
+| Criterion | Status | Evidence / limitation |
+|---|---|---|
+| Installation and clean startup | PASS | Release archive extracted; eight services plus launchpad started with disposable state |
+| All-eight authentication | PASS | Clean-package verifier and Chromium smoke authenticated each independent admin |
+| Unified launch/navigation | PASS | Live health 8/8, eight links, suite-home links, desktop/tablet launchpad |
+| Cross-product integrity | PASS | 12/12 verifier: GRN eligibility/fingerprint and production consumption |
+| Security regression | PASS | Server RBAC, maker-checker and negative API/browser cases passed; not a penetration test |
+| Idempotency and retries | PASS | Concurrent receipt posted once; receipt/consumption retries returned prior result |
+| Failed integration visibility | PASS | Failed insufficient-stock attempt remained traceable and did not alter stock |
+| Backup and restoration | PASS | SQLite backup API restore preserved stock, source evidence, action and inbox IDs |
+| Restart persistence | PASS | Restored/restarted suite retained 83 BRG-10, closed action and integration records |
+| Dependency consistency | PASS | `pip check` reported no broken installed requirements |
+| Python/JavaScript syntax | PASS | `compileall`, four `node --check` scripts passed |
+| Live browser acceptance | PASS | 125/125 checks across four suites; actual backend services and Chromium |
+| Desktop/tablet layout | PASS | 16 product screenshots plus two launchpad screenshots; no blocking overflow reported |
+| Basic keyboard/accessibility | PASS | Visible names/labels, focus entry and application switching verified; not WCAG certification |
+| Browser console | PASS | Suite-wide authenticated smoke recorded zero console/page errors |
+| Documentation | PASS | README, demo, contracts, release notes/gate/matrix and delivery report included |
+| Reproducible demonstration | PASS | Fictional identifiers/data, deterministic image generator and guided handoffs included |
+| Package exclusions/integrity | PASS | Forbidden-artifact/required-content scan, unsafe-path/link rejection and SHA-256 checksum |
+| Full WCAG/screen-reader/physical device | NOT TESTED | Requires specialist/manual certification |
+| Penetration/load/soak testing | NOT TESTED | No independent security or performance campaign performed |
+| Enterprise production readiness | FAIL | Material blockers in `RELEASE_GATE.md` remain |
+
+## Capability boundaries
+
+- QualityVision PASS covers the deterministic reference heuristic and human review, not validated defect classification.
+- Knowledge PASS covers lexical retrieval/extractive evidence, not LLM or semantic search.
+- Predictive Maintenance PASS covers statistical anomaly detection, not failure prediction or RUL.
+- Energy PASS covers estimated cost and evidence-backed observations, not billed charges or verified savings.
+- Training PASS covers local progress/review, not Studio SSO or synchronization.

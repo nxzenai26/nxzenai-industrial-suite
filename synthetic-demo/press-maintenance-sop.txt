@@ -1,0 +1,6 @@
+SYNTHETIC DOCUMENT — SRI CITY PRECISION COMPONENTS
+Bearing Press PRESS-01 Maintenance SOP
+
+Before maintenance on PRESS-01 at Line 1, isolate electrical energy at panel LP-4, apply a personal lock and tag, and verify zero energy with an approved meter. Vent pneumatic pressure before opening the guard.
+
+Restart requires guard inspection, tool clearance, and supervisor authorization. Record the work-order reference and the synthetic BATCH-42 context in the maintenance note.
