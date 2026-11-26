@@ -1,6 +1,6 @@
 # NxZenAI Industrial Suite — Connected Local Evaluation Build
 
-**Three functioning applications in one project folder:** DocFlow, Industrial Copilot, and InventoryIQ. Industrial AI Training Hub is intentionally not included.
+**Five functioning local-pilot applications in one project folder:** DocFlow, Industrial Copilot, InventoryIQ, QualityVision, and Industrial Knowledge Assistant. This is Checkpoint 1 of the eight-product expansion; Checkpoint 2 products are intentionally not included.
 
 ## Quick start (macOS / Ubuntu)
 
@@ -11,7 +11,7 @@ chmod +x start_all.sh demo_seed.sh test_all.sh
 ./start_all.sh
 ```
 
-Open **http://127.0.0.1:8100** for the suite launchpad or directly access the apps on ports 8101 (DocFlow), 8102 (Industrial Copilot), and 8103 (InventoryIQ). Each app has its own login; generated admin credentials are saved locally in `<app>/.local_admin_credentials`, with file permissions 600. Do not commit these files. These are **local-only services**, not a single-sign-on hosted system.
+Open **http://127.0.0.1:8100** for the launchpad. Products use ports 8101–8105 in the order listed above. Each app has its own login; generated admin credentials are saved locally in `<app>/.local_admin_credentials`, with file permissions 600. Do not commit these files. These are **local-only services**, not a single-sign-on hosted system.
 
 In a second terminal:
 
@@ -56,5 +56,7 @@ This loads synthetic procurement records, production metrics and material SKUs. 
 - **Industrial Copilot:** Source-backed KPIs, OEE when input data is sufficient, trends, downtime and corrective actions. CSV-based, no live SCADA/MES stream, no conversational LLM RCA.
 - **InventoryIQ:** SKU ledger, demand CSV import/export, chronological baseline forecasting, risk and scenarios, requisitions, maker-checker, local cross-app integration. Not an independently validated enterprise optimizer or an autonomous purchasing system.
 - **Platform:** Separate local SQLite databases and login identities, not centralized enterprise SSO or customer-grade tenant isolation. Disposable-copy backup/restore is verified, but no certified deployment, external security review or production load benchmark exists.
+- **QualityVision:** Deterministic reference-image color-statistic comparison plus independent human review. It is not a trained or validated industrial defect classifier; lighting and alignment can dominate its score.
+- **Knowledge Assistant:** Protected PDF/TXT ingestion, lexical passage retrieval and extractive cited answers. It has no embedding provider or LLM and explicitly refuses questions without adequate indexed evidence.
 
 **Do not publish this build on the public internet or ingest confidential factory information.** Review `RELEASE_GATE.md` before any customer pilot. This version is suitable for a supervised local evaluation with synthetic data.
