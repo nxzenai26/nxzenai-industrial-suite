@@ -1,6 +1,6 @@
 # NxZenAI Industrial Suite — Connected Local Evaluation Build
 
-**Five functioning local-pilot applications in one project folder:** DocFlow, Industrial Copilot, InventoryIQ, QualityVision, and Industrial Knowledge Assistant. This is Checkpoint 1 of the eight-product expansion; Checkpoint 2 products are intentionally not included.
+**Eight functioning local-pilot applications in one project folder:** DocFlow, Industrial Copilot, InventoryIQ, QualityVision, Industrial Knowledge Assistant, Predictive Maintenance, Energy Intelligence, and Industrial Training Hub. This is Checkpoint 2 of the eight-product expansion.
 
 ## Quick start (macOS / Ubuntu)
 
@@ -11,7 +11,7 @@ chmod +x start_all.sh demo_seed.sh test_all.sh
 ./start_all.sh
 ```
 
-Open **http://127.0.0.1:8100** for the launchpad. Products use ports 8101–8105 in the order listed above. Each app has its own login; generated admin credentials are saved locally in `<app>/.local_admin_credentials`, with file permissions 600. Do not commit these files. These are **local-only services**, not a single-sign-on hosted system.
+Open **http://127.0.0.1:8100** for the launchpad. Products use ports 8101–8108 in the order listed above. Each app has its own login; generated admin credentials are saved locally in `<app>/.local_admin_credentials`, with file permissions 600. Do not commit these files. These are **local-only services**, not a single-sign-on hosted system.
 
 In a second terminal:
 
@@ -36,10 +36,10 @@ This loads synthetic procurement records, production metrics and material SKUs. 
 .venv/bin/python verify_live.py
 ```
 
-- Automated regression: **17 tests** (6 DocFlow, 5 Copilot, 6 InventoryIQ) passed in the final build environment.
+- Automated regression/API suite: **27 tests** across all eight products passed in the Checkpoint 2 build environment.
 - Clean-room live server acceptance: **12/12 stages passed**, including authenticated workflows, maker-checker, concurrent exactly-once GRN import, production consumption retry, failed-import reconciliation, SQLite backup/restore and restart persistence.
 - JavaScript syntax checks passed.
-- Playwright was not installed in the build environment, so live interactive browser acceptance is **not tested**. An executable script is preserved at `tests/live_browser_acceptance.mjs`; run it only against isolated databases using its documented environment variables. No security penetration audit, load test, or enterprise deployment signoff has been completed.
+- Real Chromium acceptance passed **54/54** checks for the original products, **16/16** for Checkpoint 1 modules and **22/22** for Checkpoint 2 modules, all against disposable databases and credentials. No security penetration audit, load test or enterprise deployment signoff has been completed.
 
 ## Failed-integration recovery
 
@@ -58,5 +58,8 @@ This loads synthetic procurement records, production metrics and material SKUs. 
 - **Platform:** Separate local SQLite databases and login identities, not centralized enterprise SSO or customer-grade tenant isolation. Disposable-copy backup/restore is verified, but no certified deployment, external security review or production load benchmark exists.
 - **QualityVision:** Deterministic reference-image color-statistic comparison plus independent human review. It is not a trained or validated industrial defect classifier; lighting and alignment can dominate its score.
 - **Knowledge Assistant:** Protected PDF/TXT ingestion, lexical passage retrieval and extractive cited answers. It has no embedding provider or LLM and explicitly refuses questions without adequate indexed evidence.
+- **Predictive Maintenance:** Time-ordered robust statistical anomaly detection and maintenance workflow. It does not predict failures or remaining useful life.
+- **Energy Intelligence:** kWh interval accounting, kW demand, reset/missing-data controls, tariff estimates and efficiency actions. Estimated costs are not utility invoices and savings are never inferred.
+- **Industrial Training Hub:** Seven local industrial pathways, evidence submission and trainer assessment. Studio SSO and completion synchronization are not implemented.
 
 **Do not publish this build on the public internet or ingest confidential factory information.** Review `RELEASE_GATE.md` before any customer pilot. This version is suitable for a supervised local evaluation with synthetic data.

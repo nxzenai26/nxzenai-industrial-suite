@@ -13,7 +13,7 @@ class Credentials(BaseModel):
 def require_roles(request,*allowed):
  if request.state.role not in allowed:raise HTTPException(403,'Insufficient permission for this operation')
 
-def install_security(app,db_path,base):
+def install_security(app,db_path,base,roles=ROLES):
  base=Path(base);credential_file=Path(os.environ.get('APP_CREDENTIAL_FILE',base/'.local_admin_credentials'));cookie='nx_'+base.name.replace('-','_')+'_session'
  def conn():
   c=sqlite3.connect(db_path,timeout=15)
@@ -73,7 +73,7 @@ def install_security(app,db_path,base):
  @app.post('/api/auth/users')
  def create_user(data:NewUser,req:Request):
   require_roles(req,'admin')
-  if data.role not in ROLES or data.role=='admin':raise HTTPException(422,'Invalid role')
+  if data.role not in roles or data.role=='admin':raise HTTPException(422,'Invalid role')
   salt=secrets.token_hex(16)
   try:
    with conn() as c:c.execute('INSERT INTO local_users VALUES(?,?,?,?)',(data.username,salt,hashed(data.password,salt),data.role));c.commit()

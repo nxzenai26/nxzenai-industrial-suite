@@ -1,0 +1,16 @@
+import importlib,sys
+from pathlib import Path
+from fastapi.testclient import TestClient
+PASSWORD='SecureTestPassword!123'
+def setup(tmp,monkeypatch):
+ monkeypatch.setenv('APP_DB',str(tmp/'t.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp/'cred'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD',PASSWORD);monkeypatch.delenv('NXZENAI_STUDIO_URL',raising=False);sys.path.insert(0,str(Path(__file__).parents[1]));sys.modules.pop('app',None);m=importlib.import_module('app');admin=TestClient(m.app);admin.post('/api/auth/login',json={'username':'admin','password':PASSWORD});admin.post('/api/auth/users',json={'username':'learner1','password':'LearnerPassword!123','role':'learner'});admin.post('/api/auth/users',json={'username':'trainer1','password':'TrainerPassword!123','role':'trainer'});return m,admin
+def client(app,user,password):c=TestClient(app);assert c.post('/api/auth/login',json={'username':user,'password':password}).status_code==200;return c
+def test_assignment_submission_assessment_progress_restart(tmp_path,monkeypatch):
+ m,admin=setup(tmp_path,monkeypatch);paths=admin.get('/api/pathways').json();assert len(paths)==7;exercise=admin.get('/api/exercises').json()[0];assigned=admin.post('/api/assignments',json={'exercise_id':exercise['id'],'learner':'learner1'});assert assigned.status_code==200;aid=assigned.json()['id']
+ learner=client(m.app,'learner1','LearnerPassword!123');rows=learner.get('/api/assignments').json();assert len(rows)==1 and rows[0]['id']==aid;assert learner.get(f"/api/exercises/{exercise['id']}/dataset.csv").status_code==200
+ submitted=learner.post(f'/api/assignments/{aid}/submit',json={'evidence':'Synthetic analysis completed with assumptions, validation checks, findings and limitations.'});assert submitted.status_code==200;sid=submitted.json()['id'];assert learner.post(f'/api/submissions/{sid}/assess',json={'decision':'competent','feedback':'Unauthorized assessment attempt'}).status_code==403
+ trainer=client(m.app,'trainer1','TrainerPassword!123');assert trainer.post(f'/api/submissions/{sid}/assess',json={'decision':'competent','feedback':'Evidence is complete and limitations are clearly stated.'}).status_code==200;progress=learner.get('/api/progress').json();assert progress['competent']==1 and 'not synchronized' in progress['source'];studio=learner.get('/api/studio').json();assert not studio['configured'] and not studio['sso'] and not studio['progress_sync']
+ restarted=TestClient(importlib.reload(m).app);restarted.post('/api/auth/login',json={'username':'learner1','password':'LearnerPassword!123'});assert restarted.get('/api/progress').json()['competent']==1
+def test_duplicates_access_and_revision(tmp_path,monkeypatch):
+ m,admin=setup(tmp_path,monkeypatch);eid=admin.get('/api/exercises').json()[1]['id'];first=admin.post('/api/assignments',json={'exercise_id':eid,'learner':'learner1'});assert first.status_code==200;assert admin.post('/api/assignments',json={'exercise_id':eid,'learner':'learner1'}).status_code==409
+ learner=client(m.app,'learner1','LearnerPassword!123');assert learner.get('/api/submissions').status_code==403;assert learner.post('/api/assignments',json={'exercise_id':eid,'learner':'learner1'}).status_code==403;assert learner.post(f"/api/assignments/{first.json()['id']}/submit",json={'evidence':'short'}).status_code==422
