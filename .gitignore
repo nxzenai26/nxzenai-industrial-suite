@@ -1,0 +1,30 @@
+# Local credentials and secrets
+**/.local_admin_credentials
+**/.env
+**/.env.*
+*.pem
+*.key
+
+# Databases, retained uploads, and runtime state
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+**/data/
+**/uploads/
+**/originals/
+.auth_recovery_backups/
+
+# Python / JavaScript environments and caches
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+
+# Generated logs, evidence, and release packages
+.logs/
+acceptance-evidence/
+checkpoint-evidence/
+dist/
+.DS_Store

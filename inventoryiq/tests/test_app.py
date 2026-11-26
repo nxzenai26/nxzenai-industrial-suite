@@ -1,0 +1,118 @@
+import os,sys,tempfile,pathlib,sqlite3,subprocess
+from fastapi.testclient import TestClient
+base=pathlib.Path(__file__).resolve().parents[1]
+test_root=pathlib.Path(tempfile.mkdtemp())
+os.environ['APP_DB']=str(test_root/'inventory.db')
+os.environ['APP_CREDENTIAL_FILE']=str(test_root/'admin_credentials')
+sys.path.insert(0,str(base))
+from app import app
+c=TestClient(app)
+pwd=(test_root/'admin_credentials').read_text().split('Password: ')[1].strip()
+def login(client=c,user='admin',password=pwd):
+ r=client.post('/api/auth/login',json={'username':user,'password':password});assert r.status_code==200,r.text
+
+def test_access_and_catalog():
+ assert c.get('/api/overview').status_code==401
+ login()
+ assert c.post('/api/demo/seed').status_code==200
+ assert c.post('/api/demo/seed').status_code==409
+ data=c.get('/api/overview').json()
+ assert data['metrics']['sku_count']==7
+ assert data['metrics']['inventory_value']>0
+ assert data['metrics']['critical']>=1
+ assert all(x['forecast']['ready'] for x in data['items'])
+ assert c.get('/api/materials/999').status_code==404
+
+def test_stock_reconciliation_and_scenarios():
+ items=c.get('/api/overview').json()['items'];item=items[0];id=item['id'];balance=item['on_hand']
+ r=c.post('/api/movements',json={'sku_id':id,'kind':'receipt','qty':12,'reference':'GRN-A1'});assert r.status_code==200,r.text
+ assert c.get(f'/api/materials/{id}').json()['on_hand']==balance+12
+ assert c.post('/api/movements',json={'sku_id':id,'kind':'receipt','qty':12,'reference':'GRN-A1'}).status_code==409
+ assert c.post('/api/movements',json={'sku_id':id,'kind':'consumption','qty':1,'reference':'  grn-a1  '}).status_code==409
+ assert c.post('/api/movements',json={'sku_id':id,'kind':'consumption','qty':1e6,'reference':'BIG'}).status_code==409
+ assert c.post('/api/movements',json={'sku_id':id,'kind':'receipt','qty':0,'reference':'ZERO'}).status_code==422
+ a=c.get(f'/api/materials/{id}/scenario?demand_multiplier=1&supplier_delay=0').json()
+ b=c.get(f'/api/materials/{id}/scenario?demand_multiplier=1.5&supplier_delay=7').json()
+ assert b['reorder_point']>a['reorder_point']
+ assert c.get(f'/api/materials/{id}/scenario?demand_multiplier=100').status_code==422
+
+def test_requisitions_separation_and_audit():
+ id=c.get('/api/overview').json()['items'][0]['id']
+ r=c.post('/api/requisitions',json={'sku_id':id,'qty':50,'reason':'Synthetic scenario stockout'});assert r.status_code==200,r.text
+ order=r.json()['id']
+ assert c.post(f'/api/requisitions/{order}/decision',json={'decision':'approved','note':'Checked'}).status_code==403
+ assert c.post('/api/auth/users',json={'username':'reviewer1','password':'StrongDemoPassword!2026','role':'reviewer'}).status_code==200
+ reviewer=TestClient(app);login(reviewer,'reviewer1','StrongDemoPassword!2026')
+ assert reviewer.post(f'/api/requisitions/{order}/decision',json={'decision':'approved','note':'Material request reviewed'}).status_code==200
+ detail=c.get(f'/api/materials/{id}').json()
+ assert detail['on_order']==0 and detail['approved_requisition_qty']==50
+ assert detail['replenishment']['confirmed_on_order']==0 and detail['replenishment']['approved_requisition_qty_excluded']==50
+ assert reviewer.post(f'/api/requisitions/{order}/decision',json={'decision':'rejected','note':'Again'}).status_code==409
+ assert 'BRG' in c.get('/api/requisitions/export.csv').text or c.get('/api/requisitions/export.csv').status_code==200
+ assert c.get('/api/audit').json()
+ assert reviewer.post('/api/auth/users',json={'username':'xuser','password':'StrongDemoPassword!2026','role':'operator'}).status_code==403
+
+
+def test_demand_upload_real_input_and_role_protection():
+ login()
+ if c.get('/api/overview').json()['metrics']['sku_count']==0:
+  assert c.post('/api/demo/seed').status_code==200
+ material=c.get('/api/overview').json()['items'][0]
+ sku=material['sku'];mid=material['id']
+ content='sku,day,qty\n'+''.join(f'{sku},2026-08-{day:02d},{day*2}\n' for day in range(1,19))
+ response=c.post('/api/demand/import',files={'file':('demand.csv',content,'text/csv')})
+ assert response.status_code==200,response.text
+ assert response.json()['imported']==18
+ assert 'sku,day,qty' in c.get('/api/demand/export.csv').text
+ detail=c.get(f'/api/materials/{mid}').json()
+ assert detail['forecast']['ready']
+ previous=c.get('/api/demand/export.csv').text
+ bad='sku,day,qty\n'+f'{sku},2026-09-01,10\n{sku},2026-09-01,12\n'
+ assert c.post('/api/demand/import',files={'file':('bad.csv',bad,'text/csv')}).status_code==422
+ assert c.get('/api/demand/export.csv').text==previous
+ reviewer=TestClient(app);login(reviewer,'reviewer1','StrongDemoPassword!2026')
+ assert reviewer.post('/api/movements',json={'sku_id':mid,'kind':'receipt','qty':1,'reference':'UNAUTHORIZED-1'}).status_code==403
+ assert reviewer.post('/api/demand/import',files={'file':('demand.csv',content,'text/csv')}).status_code==403
+ material_payload={'sku':'NOAUTH','name':'Unauthorized material','category':'Test','unit':'pcs','unit_cost':1,'supplier':'Supplier','lead_days':1,'safety_stock':0,'min_order':1,'location':'Test area'}
+ assert reviewer.post('/api/materials',json=material_payload).status_code==403
+
+def test_requisition_role_state_and_persistence():
+ login()
+ item=c.get('/api/overview').json()['items'][0];before=item['on_hand']
+ order=c.post('/api/requisitions',json={'sku_id':item['id'],'qty':17,'reason':'Role and persistence validation'});assert order.status_code==200
+ assert c.post('/api/auth/users',json={'username':'operator1','password':'StrongOperatorPassword2026!','role':'operator'}).status_code==200
+ operator=TestClient(app);login(operator,'operator1','StrongOperatorPassword2026!')
+ assert operator.post(f"/api/requisitions/{order.json()['id']}/decision",json={'decision':'approved','note':'Unauthorized decision'}).status_code==403
+ reviewer=TestClient(app);login(reviewer,'reviewer1','StrongDemoPassword!2026')
+ assert reviewer.post(f"/api/requisitions/{order.json()['id']}/decision",json={'decision':'approved','note':'Authorized reviewer decision'}).status_code==200
+ after=c.get(f"/api/materials/{item['id']}").json()
+ assert after['on_hand']==before and after['on_order']==0 and after['approved_requisition_qty']>=17
+ with sqlite3.connect(os.environ['APP_DB']) as db:
+  assert db.execute('SELECT COUNT(*) FROM requisitions WHERE status="approved"').fetchone()[0]>=2
+ restarted=TestClient(app);login(restarted)
+ persisted=restarted.get(f"/api/materials/{item['id']}").json()
+ assert persisted['on_hand']==before and persisted['on_order']==0
+ script="""import os,sys
+from fastapi.testclient import TestClient
+sys.path.insert(0,os.environ['RESTART_APP_BASE'])
+from app import app
+password=open(os.environ['APP_CREDENTIAL_FILE']).read().split('Password: ')[1].strip()
+client=TestClient(app)
+assert client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200
+detail=client.get('/api/materials/%s').json()
+assert detail['on_hand']==%r and detail['on_order']==0
+"""%(item['id'],before)
+ env={**os.environ,'RESTART_APP_BASE':str(base)}
+ subprocess.run([sys.executable,'-c',script],cwd=base,env=env,check=True,capture_output=True,text=True)
+
+def test_append_only_reversal_authorization_and_balance():
+ login();item=c.get('/api/overview').json()['items'][0];before=item['on_hand']
+ receipt=c.post('/api/movements',json={'sku_id':item['id'],'kind':'receipt','qty':9,'reference':'REVERSAL-TEST-SOURCE'});assert receipt.status_code==200
+ movement_id=receipt.json()['id'];assert c.get(f"/api/materials/{item['id']}").json()['on_hand']==before+9
+ reversal=c.post(f'/api/movements/{movement_id}/reverse',json={'reason':'Correction of isolated test receipt'});assert reversal.status_code==200,reversal.text
+ assert reversal.json()['balance']==before
+ assert c.post(f'/api/movements/{movement_id}/reverse',json={'reason':'Duplicate reversal attempt'}).status_code==409
+ reviewer=TestClient(app);login(reviewer,'reviewer1','StrongDemoPassword!2026')
+ assert reviewer.post(f'/api/movements/{movement_id}/reverse',json={'reason':'Unauthorized reversal'}).status_code==403
+ detail=c.get(f"/api/materials/{item['id']}").json();rows=[x for x in detail['movements'] if x['id'] in (movement_id,reversal.json()['id'])]
+ assert len(rows)==2 and sum(x['qty'] for x in rows)==0
