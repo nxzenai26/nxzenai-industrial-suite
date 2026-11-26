@@ -9,6 +9,9 @@ from pydantic import BaseModel,Field
 import pandas as pd
 from security import require_roles
 BASE=Path(__file__).resolve().parent;DB=Path(os.environ.get('APP_DB',str(BASE/'copilot.db')))
+import sys
+sys.path.insert(0,str(BASE.parent))
+from shared.csv_security import neutralize_csv_row
 app=FastAPI(title='NxZenAI Industrial Copilot',version='4.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 FIELDS=['date','shift','line','planned','actual','defects','downtime_min']
 OPTIONAL=['downtime_reason','planned_time_min','run_time_min','ideal_cycle_seconds']
@@ -76,6 +79,14 @@ async def upload(request:Request,file:UploadFile=File(...)):
   c.commit()
  audit_event(request.state.user,'uploaded production batch '+str(batch))
  return {'batch_id':batch,'rows':len(frame)}
+def record_oee(record):
+ required=('planned_time_min','run_time_min','ideal_cycle_seconds')
+ if any(record.get(field) is None for field in required):return None
+ planned=float(record['planned_time_min']);runtime=float(record['run_time_min']);ideal_cycle=float(record['ideal_cycle_seconds'])
+ if planned<=0 or runtime<=0 or ideal_cycle<=0 or runtime>planned or record['actual']<0 or record['defects']<0 or record['defects']>record['actual']:return None
+ availability=runtime/planned;performance=(record['actual']*ideal_cycle/60)/runtime;quality=(record['actual']-record['defects'])/record['actual'] if record['actual'] else 0
+ return {'availability_pct':round(availability*100,2),'performance_pct':round(performance*100,2),'quality_pct':round(quality*100,2),'oee_pct':round(availability*performance*quality*100,2)}
+
 @app.get('/api/report')
 def report(batch_id:int|None=None,line:str|None=None,shift:str|None=None):
  with connect() as c:
@@ -99,7 +110,7 @@ def report(batch_id:int|None=None,line:str|None=None,shift:str|None=None):
   key=r['downtime_reason'] or 'Unspecified';reasons[key]=reasons.get(key,0)+r['downtime_min']
  pareto=[{'reason':k,'minutes':round(v,2)} for k,v in sorted(reasons.items(),key=lambda x:-x[1])]
  oee=None
- if records and all(x['planned_time_min'] and x['run_time_min'] and x['ideal_cycle_seconds'] for x in records):
+ if records and all(record_oee(x) is not None for x in records):
   tplan=sum(x['planned_time_min'] for x in records);trun=sum(x['run_time_min'] for x in records)
   ideal=sum(x['actual']*x['ideal_cycle_seconds']/60 for x in records)
   availability=trun/tplan;performance=ideal/trun if trun else 0;quality=(actual-defects)/actual if actual else 0
@@ -174,14 +185,12 @@ def batch_source(batch_id:int,request:Request):
 def export(batch_id:int|None=None,line:str|None=None,shift:str|None=None):
  data=report(batch_id,line,shift)
  if data.get('empty'):raise HTTPException(404,'No report')
- export_fields=['date','shift','line','planned','actual','rejected_units','downtime_min','downtime_reason','planned_time_min','run_time_min','ideal_cycle_seconds','availability_pct','performance_pct','quality_pct','oee_pct']
+ export_fields=['date','shift','line','planned','actual','rejected_units','downtime_min','downtime_reason','planned_time_min','run_time_min','ideal_cycle_seconds','row_availability_pct','row_performance_pct','row_quality_pct','row_oee_pct','aggregate_availability_pct','aggregate_performance_pct','aggregate_quality_pct','aggregate_oee_pct']
  out=io.StringIO();w=csv.writer(out);w.writerow(export_fields)
  for r in data['records']:
-  def safe(v):
-   s=str(v);return "'"+s if s.startswith(('=','+','-','@')) else s
-  oee=data.get('oee') or {}
-  values=[r['date'],r['shift'],r['line'],r['planned'],r['actual'],r['defects'],r['downtime_min'],r['downtime_reason'],r['planned_time_min'],r['run_time_min'],r['ideal_cycle_seconds'],oee.get('availability_pct',''),oee.get('performance_pct',''),oee.get('quality_pct',''),oee.get('oee_pct','')]
-  w.writerow([safe(v) for v in values])
+  row_oee=record_oee(r) or {};aggregate=data.get('oee') or {}
+  values=[r['date'],r['shift'],r['line'],r['planned'],r['actual'],r['defects'],r['downtime_min'],r['downtime_reason'],r['planned_time_min'],r['run_time_min'],r['ideal_cycle_seconds'],row_oee.get('availability_pct',''),row_oee.get('performance_pct',''),row_oee.get('quality_pct',''),row_oee.get('oee_pct',''),aggregate.get('availability_pct',''),aggregate.get('performance_pct',''),aggregate.get('quality_pct',''),aggregate.get('oee_pct','')]
+  w.writerow(neutralize_csv_row(values))
  return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':f'attachment;filename=production_report_batch_{data["batch"]["id"]}.csv','X-Report-Batch-ID':str(data['batch']['id']),'X-Report-Line':line or '','X-Report-Shift':shift or ''})
 
 def require_integration(request:Request):

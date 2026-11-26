@@ -29,7 +29,7 @@ def test_import_dedup_oee_pareto_actions():
  assert client.get('/api/actions').json()[0]['status']=='closed'
  exported=client.get(f'/api/report/export.csv?batch_id={batch}&line=Line%201&shift=A');assert exported.status_code==200
  rows=list(csv.DictReader(io.StringIO(exported.text)));assert rows and all(x['line']=='Line 1' and x['shift']=='A' for x in rows)
- assert {'rejected_units','downtime_reason','availability_pct','performance_pct','quality_pct','oee_pct'}.issubset(rows[0])
+ assert {'rejected_units','downtime_reason','row_availability_pct','row_performance_pct','row_quality_pct','row_oee_pct','aggregate_oee_pct'}.issubset(rows[0])
  assert client.get(f'/api/integration/v1/production/{report["records"][0].get("id",1)}').status_code in (401,404)
  contract=client.get('/api/integration/v1/production/1',headers={'X-NxZenAI-Integration-Key':'isolated-test-integration-key','X-Correlation-ID':'test-copilot-contract'});assert contract.status_code==200
  assert contract.json()['source_fingerprint']
@@ -77,3 +77,15 @@ def test_batch_persists_for_new_client():
  restarted=TestClient(app);login_response=restarted.post('/api/auth/login',json={'username':'admin','password':password})
  assert login_response.status_code==200
  assert restarted.get('/api/batches').json()
+
+def test_row_level_oee_export_and_formula_neutralization():
+ login()
+ content='''date,shift,line,planned,actual,defects,downtime_min,downtime_reason,planned_time_min,run_time_min,ideal_cycle_seconds
+2027-01-01,A,OEE-Line,100,90,9,10,"\t=CMD()",100,90,60
+2027-01-02,A,OEE-Line,100,80,0,20,Normal,100,80,30
+'''
+ uploaded=client.post('/api/production/upload',files={'file':('row-oee.csv',content.encode(),'text/csv')});assert uploaded.status_code==200,uploaded.text
+ exported=client.get(f"/api/report/export.csv?batch_id={uploaded.json()['batch_id']}&line=OEE-Line&shift=A");assert exported.status_code==200
+ rows=list(csv.DictReader(io.StringIO(exported.text)));assert [float(row['row_oee_pct']) for row in rows]==[81.0,40.0]
+ assert rows[0]['aggregate_oee_pct']==rows[1]['aggregate_oee_pct'] and rows[0]['aggregate_oee_pct'] not in {rows[0]['row_oee_pct'],rows[1]['row_oee_pct']}
+ assert rows[0]['downtime_reason'].startswith("'=")

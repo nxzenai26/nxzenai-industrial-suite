@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
+from shared.csv_security import neutralize_csv_dict
 DB=Path(os.environ.get('APP_DB',BASE/'energy.db'));LOCAL_ZONE=ZoneInfo(os.environ.get('NXZENAI_ENERGY_TIMEZONE','Asia/Kolkata'));ANALYZER='interval-energy-accounting/1.0'
 app=FastAPI(title='NxZenAI Energy Intelligence',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 def connect():
@@ -65,8 +66,14 @@ async def ingest(item:int,request:Request,file:UploadFile=File(...)):
    parsed.append((t,value,demand,production))
   parsed.sort();c.execute('BEGIN IMMEDIATE');inserted=resets=missing=anomalies=0
   try:
+   existing_times={x[0] for x in c.execute('SELECT timestamp FROM readings WHERE meter_id=?',(item,))}
+   duplicates=sorted(key for key in seen if key in existing_times)
+   if duplicates:raise HTTPException(409,'A reading already exists for this meter and timestamp')
+   latest=c.execute('SELECT timestamp FROM readings WHERE meter_id=? ORDER BY timestamp DESC LIMIT 1',(item,)).fetchone()
+   if latest and parsed[0][0] <= datetime.fromisoformat(latest['timestamp']):
+    raise HTTPException(409,'Out-of-order/backfill import rejected: readings must append after the latest stored timestamp so cumulative intervals, demand and cost remain reliable')
    for t,value,demand,production in parsed:
-    prev=c.execute('SELECT * FROM readings WHERE meter_id=? AND timestamp<? ORDER BY timestamp DESC LIMIT 1',(item,t.isoformat())).fetchone();gap_min=(t-datetime.fromisoformat(prev['timestamp'])).total_seconds()/60 if prev else meter['expected_interval_min'];missing_before=int(bool(prev and gap_min>meter['expected_interval_min']*1.5));reset=0
+    prev=c.execute('SELECT * FROM readings WHERE meter_id=? AND timestamp<? ORDER BY timestamp DESC LIMIT 1',(item,t.isoformat())).fetchone();gap_min=(t-datetime.fromisoformat(prev['timestamp'])).total_seconds()/60 if prev else meter['expected_interval_min'];missing_before=max(0,math.ceil(gap_min/meter['expected_interval_min'])-1) if prev else 0;reset=0
     if meter['reading_type']=='cumulative':
      consumption=None if not prev else value-prev['raw_value']
      if consumption is not None and consumption<0:reset=1;consumption=None
@@ -82,6 +89,7 @@ async def ingest(item:int,request:Request,file:UploadFile=File(...)):
     cost=consumption*meter['tariff_per_kwh'] if consumption is not None else None;cur=c.execute('INSERT INTO readings(meter_id,timestamp,raw_value,unit,consumption_kwh,demand_kw,production_units,cost_estimate,missing_before,reset_detected,anomaly,evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(item,t.isoformat(),value,'kWh',consumption,calculated_demand,production,cost,missing_before,reset,anomaly,evidence));inserted+=1;resets+=reset;missing+=missing_before
     if anomaly!='normal':c.execute('INSERT INTO alerts(reading_id,meter_id,message) VALUES(?,?,?)',(cur.lastrowid,item,evidence));anomalies+=1
    c.commit()
+  except HTTPException:c.rollback();raise
   except sqlite3.IntegrityError:c.rollback();raise HTTPException(409,'A reading already exists for this meter and timestamp')
  audit(request.state.user,f'imported {inserted} readings','meter',item);return {'inserted':inserted,'resets':resets,'missing_intervals':missing,'anomalies':anomalies}
 @app.get('/api/meters')
@@ -136,7 +144,7 @@ def actions():
 @app.get('/api/export.csv')
 def export():
  with connect() as c:rows=[dict(x) for x in c.execute('''SELECT m.identifier,m.facility,m.reading_type,r.timestamp,r.raw_value,r.unit,r.consumption_kwh,r.demand_kw,r.production_units,r.cost_estimate,r.missing_before,r.reset_detected,r.anomaly,r.evidence FROM readings r JOIN meters m ON m.id=r.meter_id ORDER BY r.timestamp''')]
- out=io.StringIO();fields=list(rows[0]) if rows else ['identifier','facility','reading_type','timestamp','raw_value','unit','consumption_kwh','demand_kw','production_units','cost_estimate','missing_before','reset_detected','anomaly','evidence'];w=csv.DictWriter(out,fieldnames=fields);w.writeheader();w.writerows(rows);return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="energy-report.csv"'})
+ out=io.StringIO();fields=list(rows[0]) if rows else ['identifier','facility','reading_type','timestamp','raw_value','unit','consumption_kwh','demand_kw','production_units','cost_estimate','missing_before','reset_detected','anomaly','evidence'];w=csv.DictWriter(out,fieldnames=fields);w.writeheader();w.writerows(neutralize_csv_dict(row) for row in rows);return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="energy-report.csv"'})
 @app.get('/api/audit')
 def audit_log(request:Request):
  require_roles(request,'admin','reviewer')

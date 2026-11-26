@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")"
-if ! python3 -c 'import fastapi,uvicorn,pandas' >/dev/null 2>&1; then
-  echo 'Install dependencies: python3 -m pip install -r requirements.txt'
+SUITE_PYTHON="$(cd .. && pwd)/.venv/bin/python"
+if [ ! -x "$SUITE_PYTHON" ] || ! "$SUITE_PYTHON" -c 'import fastapi,uvicorn,pandas,fitz' >/dev/null 2>&1; then
+  echo 'Project environment is missing dependencies. Run ../start_all.sh from the suite root.'
   exit 1
 fi
-python3 -m uvicorn app:app --host 127.0.0.1 --port "${PORT:-8101}"
+"$SUITE_PYTHON" -m uvicorn app:app --host 127.0.0.1 --port "${PORT:-8101}"

@@ -7,7 +7,7 @@
 
 ## Evidence supporting local pilot
 
-- 29/29 automated API/launchpad tests passed; the original 27-test baseline remains green.
+- 37/37 automated API/launchpad tests passed; the preserved 32-test baseline plus five remediation regressions remain green.
 - 12/12 clean-room business/integration stages passed, including backup/restore and restart persistence.
 - 125/125 live Chromium checks passed across four suites with desktop/tablet screenshots and zero reported issues; the suite-wide smoke run recorded zero console/page errors.
 - Maker-checker, negative authorization, invalid input, source fingerprint, idempotent retry, concurrent receipt import and failed-integration visibility were exercised.
@@ -33,4 +33,4 @@
 - No validated computer-vision defect model, failure/RUL model, measured energy-savings study or external Studio integration.
 - Full WCAG conformance, screen-reader testing and physical touch-device certification remain unverified.
 
-These blockers cannot honestly be resolved or verified within this checkpoint’s 150-minute timebox.
+These blockers remain outside this targeted maintenance release and require separately planned engineering and independent validation.

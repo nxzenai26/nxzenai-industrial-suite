@@ -4,6 +4,12 @@ from unittest.mock import MagicMock, patch
 import portal
 
 
+def test_root_route_ignores_browser_query_parameters():
+    assert portal.route_path("/") == "/"
+    assert portal.route_path("/?utm_source=chatgpt.com") == "/"
+    assert portal.route_path("/api/products?refresh=1") == "/api/products"
+
+
 def test_product_catalog_has_eight_products_and_separate_auth_disclosure():
     response = MagicMock(status=200)
     response.__enter__.return_value = response

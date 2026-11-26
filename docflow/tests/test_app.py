@@ -1,4 +1,6 @@
 import os,sys, tempfile, pathlib, hashlib
+import fitz
+import csv,io
 from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 test_root=pathlib.Path(tempfile.mkdtemp())
@@ -125,3 +127,26 @@ def test_normalized_duplicate_and_concurrent_partial_approval():
         return x.post(f'/api/documents/{doc_id}/review',json={'status':'approved','note':'Concurrent check'}).status_code
     with ThreadPoolExecutor(max_workers=2) as pool:statuses=list(pool.map(approve,[a.json()['id'],b.json()['id']]))
     assert sorted(statuses)==[200,409]
+
+def test_digital_pdf_extraction_uses_supported_pymupdf():
+ login()
+ pdf=fitz.open();page=pdf.new_page();page.insert_textbox(fitz.Rect(50,50,550,500),'Purchase Order Number: PO-PDF-DEPENDENCY\nVendor: Synthetic PDF Supplier\nItem: PDF-1 | Qty: 2 | Unit Price: 10.00\nTotal Amount: 20',fontsize=11)
+ raw=pdf.tobytes();pdf.close()
+ response=client.post('/api/documents/upload',files={'file':('dependency-check.pdf',raw,'application/pdf')})
+ assert response.status_code==200,response.text
+ assert response.json()['number']=='PO-PDF-DEPENDENCY'
+
+def test_same_number_po_resolves_by_normalized_supplier():
+ login()
+ def text(name,body):return client.post('/api/documents/upload',files={'file':(name,body.encode(),'text/plain')})
+ reviewer=TestClient(app);assert reviewer.post('/api/auth/login',json={'username':'reviewer1','password':'StrongReviewerPassword2026!'}).status_code==200
+ po_a=text('same-a.txt','Purchase Order Number: PO-SAME-1\nVendor: Supplier Alpha\nItem: SAME-1 | Qty: 10 | Unit Price: 10\nTotal Amount: 100')
+ po_b=text('same-b.txt','Purchase Order Number: PO-SAME-1\nVendor: =Supplier Beta\nItem: SAME-1 | Qty: 20 | Unit Price: 12\nTotal Amount: 240')
+ assert po_a.status_code==po_b.status_code==200
+ for po in (po_a,po_b):assert reviewer.post(f"/api/documents/{po.json()['id']}/review",json={'status':'approved','note':'Independent approval'}).status_code==200
+ grn=text('same-grn.txt','GRN Number: GRN-SAME-B\nVendor: =Supplier Beta\nPO Ref: PO-SAME-1\nItem: SAME-1 | Qty: 7');assert grn.status_code==200
+ assert reviewer.post(f"/api/documents/{grn.json()['id']}/review",json={'status':'approved','note':'Correct supplier receipt'}).status_code==200
+ invoice=text('same-invoice.txt','Invoice Number: INV-SAME-B\nVendor: =Supplier Beta\nPO Ref: PO-SAME-1\nItem: SAME-1 | Qty: 7 | Unit Price: 12\nTotal Amount: 84');assert invoice.status_code==200
+ match=client.get(f"/api/documents/{invoice.json()['id']}/match").json();assert match['result']=='matched' and match['po_id']==po_b.json()['id']
+ comparison=client.get(f"/api/documents/{invoice.json()['id']}/comparison").json();assert comparison['po']['id']==po_b.json()['id'] and comparison['rows'][0]['po_price']==12
+ exported=list(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)));assert next(row for row in exported if row['id']==str(po_b.json()['id']))['vendor'].startswith("'=")

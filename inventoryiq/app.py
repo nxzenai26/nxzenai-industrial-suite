@@ -11,6 +11,9 @@ import httpx
 from security import require_roles
 
 BASE=Path(__file__).resolve().parent
+import sys
+sys.path.insert(0,str(BASE.parent))
+from shared.csv_security import neutralize_csv_row
 DB=Path(os.environ.get('APP_DB',BASE/'inventory.db'))
 app=FastAPI(title='NxZenAI InventoryIQ',version='4.0.0')
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
@@ -40,6 +43,8 @@ def conn():
  c.execute('CREATE TABLE IF NOT EXISTS requisitions(id INTEGER PRIMARY KEY,sku_id INTEGER NOT NULL REFERENCES skus(id),qty REAL NOT NULL CHECK(qty>0),status TEXT NOT NULL CHECK(status IN ("draft","approved","rejected","received")),reason TEXT NOT NULL,created_by TEXT NOT NULL,reviewed_by TEXT,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,reviewed TEXT,source TEXT NOT NULL DEFAULT "manual")')
  c.execute('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT NOT NULL,event TEXT NOT NULL,entity TEXT NOT NULL,entity_id INTEGER NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS integration_imports(id INTEGER PRIMARY KEY AUTOINCREMENT,source_system TEXT NOT NULL,source_type TEXT NOT NULL,source_id TEXT NOT NULL,source_fingerprint TEXT NOT NULL,target_key TEXT NOT NULL,idempotency_key TEXT NOT NULL UNIQUE,correlation_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ("processing","committed","failed")),request_json TEXT NOT NULL,response_json TEXT,error TEXT,actor TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(source_system,source_id,target_key))')
+ c.execute('CREATE TABLE IF NOT EXISTS supplier_material_mappings(id INTEGER PRIMARY KEY AUTOINCREMENT,sku_id INTEGER NOT NULL REFERENCES skus(id),supplier TEXT NOT NULL,supplier_key TEXT NOT NULL,reason TEXT NOT NULL,approved_by TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(sku_id,supplier_key))')
+ c.execute('CREATE TABLE IF NOT EXISTS receipt_supplier_exceptions(id INTEGER PRIMARY KEY AUTOINCREMENT,source_id TEXT NOT NULL,source_fingerprint TEXT NOT NULL,sku_id INTEGER NOT NULL REFERENCES skus(id),supplier TEXT NOT NULL,supplier_key TEXT NOT NULL,reason TEXT NOT NULL,approved_by TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(source_fingerprint,sku_id,supplier_key))')
  c.commit();return c
 
 def event(c,actor,name,entity,id):c.execute('INSERT INTO audit(actor,event,entity,entity_id) VALUES(?,?,?,?)',(actor,name,entity,id))
@@ -200,7 +205,7 @@ def export_demand():
  with conn() as c:
   rows=c.execute('SELECT s.sku,d.day,d.qty FROM demand d JOIN skus s ON s.id=d.sku_id ORDER BY s.sku,d.day').fetchall()
  out=io.StringIO();writer=csv.writer(out);writer.writerow(['sku','day','qty'])
- for r in rows:writer.writerow(list(r))
+ for r in rows:writer.writerow(neutralize_csv_row(list(r)))
  out.seek(0)
  return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=demand_history.csv'})
 
@@ -256,7 +261,7 @@ def requisition_export(request:Request):
  require_roles(request,'admin','operator','reviewer')
  with conn() as c:rows=[dict(x) for x in c.execute('SELECT r.id,s.sku,s.name,r.qty,r.status,r.created_by,r.reviewed_by,r.created FROM requisitions r JOIN skus s ON s.id=r.sku_id WHERE r.status="approved"')]
  out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name','quantity','status','created_by','approved_by','created'])
- for row in rows:w.writerow([("'"+str(v) if str(v).startswith(('=','+','-','@')) else v) for v in row.values()])
+ for row in rows:w.writerow(neutralize_csv_row(row.values()))
  return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment;filename=approved_requisitions.csv'})
 @app.get('/api/audit')
 def audit(request:Request):
@@ -322,6 +327,38 @@ def docflow_preview(request:Request):
  return {'receipts':docs,'notes':'Preview-only until explicitly imported through the authenticated DocFlow v1 contract.'}
 class ImportGRN(BaseModel):
  document_id:int
+class SupplierMapping(BaseModel):
+ supplier:str=Field(min_length=2,max_length=160)
+ reason:str=Field(min_length=5,max_length=500)
+@app.post('/api/materials/{sku_id}/suppliers')
+def approve_supplier_mapping(sku_id:int,payload:SupplierMapping,request:Request):
+ require_roles(request,'admin','reviewer')
+ supplier=payload.supplier.strip();key=reference_key(supplier)
+ with conn() as c:
+  skurow(c,sku_id)
+  try:cur=c.execute('INSERT INTO supplier_material_mappings(sku_id,supplier,supplier_key,reason,approved_by) VALUES(?,?,?,?,?)',(sku_id,supplier,key,payload.reason,request.state.user))
+  except sqlite3.IntegrityError:raise HTTPException(409,'Supplier is already governed for this material')
+  event(c,request.state.user,f'approved alternate supplier mapping: {payload.reason}','supplier_mapping',cur.lastrowid);c.commit()
+ return {'sku_id':sku_id,'supplier':supplier,'status':'approved'}
+class SupplierException(BaseModel):
+ document_id:int
+ sku_id:int
+ reason:str=Field(min_length=5,max_length=500)
+@app.post('/api/integrations/docflow/supplier-exceptions')
+def approve_receipt_supplier_exception(payload:SupplierException,request:Request):
+ require_roles(request,'admin','reviewer')
+ correlation='nx-'+secrets.token_hex(16)
+ d=source_get(os.environ.get('NXZENAI_DOCFLOW_URL','http://127.0.0.1:8101'),f'/api/integration/v1/receipts/{payload.document_id}',correlation)
+ if d.get('contract_version')!='v1' or d.get('source_system')!='docflow' or d.get('status')!='approved':raise HTTPException(502,'Invalid DocFlow receipt contract')
+ with conn() as c:
+  material=skurow(c,payload.sku_id)
+  if material['sku'] not in {line['sku'] for line in d['lines']}:raise HTTPException(422,'Material is not present on this receipt')
+  supplier=(d.get('vendor') or '').strip();key=reference_key(supplier)
+  if key==reference_key(material['supplier']) or c.execute('SELECT 1 FROM supplier_material_mappings WHERE sku_id=? AND supplier_key=?',(payload.sku_id,key)).fetchone():raise HTTPException(409,'Supplier is already governed for this material; no exception is needed')
+  try:cur=c.execute('INSERT INTO receipt_supplier_exceptions(source_id,source_fingerprint,sku_id,supplier,supplier_key,reason,approved_by) VALUES(?,?,?,?,?,?,?)',(d['source_id'],d['source_fingerprint'],payload.sku_id,supplier,key,payload.reason,request.state.user))
+  except sqlite3.IntegrityError:raise HTTPException(409,'This receipt supplier exception is already approved')
+  event(c,request.state.user,f'approved receipt-specific supplier exception: {payload.reason}','supplier_exception',cur.lastrowid);c.commit()
+ return {'document_id':payload.document_id,'sku_id':payload.sku_id,'supplier':supplier,'status':'approved_exception'}
 @app.post('/api/integrations/docflow/import')
 def docflow_import(payload:ImportGRN,request:Request):
  require_roles(request,'admin','operator')
@@ -335,12 +372,19 @@ def docflow_import(payload:ImportGRN,request:Request):
   if replay:c.rollback();return replay
   if existing:c.execute('UPDATE integration_imports SET status="processing",correlation_id=?,error=NULL,updated=CURRENT_TIMESTAMP WHERE id=?',(correlation,existing['id']));import_id=existing['id']
   else:import_id=c.execute('INSERT INTO integration_imports(source_system,source_type,source_id,source_fingerprint,target_key,idempotency_key,correlation_id,status,request_json,actor) VALUES(?,?,?,?,?,?,?,"processing",?,?)',('docflow',d['source_type'],d['source_id'],d['source_fingerprint'],'stock',idempotency_key,correlation,json.dumps(request_data,sort_keys=True),request.state.user)).lastrowid
-  known={x['sku']:x['id'] for x in c.execute('SELECT id,sku FROM skus')};missing=sorted({line['sku'] for line in d['lines'] if line['sku'] not in known})
+  known={x['sku']:dict(x) for x in c.execute('SELECT * FROM skus')};missing=sorted({line['sku'] for line in d['lines'] if line['sku'] not in known})
   if missing:
    error='Unknown SKUs: '+', '.join(missing);c.execute('UPDATE integration_imports SET status="failed",error=?,updated=CURRENT_TIMESTAMP WHERE id=?',(error,import_id));event(c,request.state.user,f'integration failed {correlation}: {error}','integration',import_id);c.commit();raise HTTPException(422,error)
+  supplier=(d.get('vendor') or '').strip();supplier_key=reference_key(supplier);mismatches=[]
+  for line in d['lines']:
+   material=known[line['sku']];governed=supplier_key==reference_key(material['supplier']) or c.execute('SELECT 1 FROM supplier_material_mappings WHERE sku_id=? AND supplier_key=?',(material['id'],supplier_key)).fetchone()
+   exception=c.execute('SELECT 1 FROM receipt_supplier_exceptions WHERE source_fingerprint=? AND sku_id=? AND supplier_key=?',(d['source_fingerprint'],material['id'],supplier_key)).fetchone()
+   if not governed and not exception:mismatches.append(line['sku'])
+  if mismatches:
+   error='Receipt supplier is not governed for materials: '+', '.join(sorted(mismatches));c.execute('UPDATE integration_imports SET status="failed",error=?,updated=CURRENT_TIMESTAMP WHERE id=?',(error,import_id));event(c,request.state.user,f'integration failed {correlation}: {error}','integration',import_id);c.commit();raise HTTPException(422,error)
   movement_ids=[]
   for line in d['lines']:
-   sku_id=known[line['sku']];ref=f'DOCFLOW-{d["source_fingerprint"][:20]}-{line["sku"]}'
+   sku_id=known[line['sku']]['id'];ref=f'DOCFLOW-{d["source_fingerprint"][:20]}-{line["sku"]}'
    movement_id=c.execute('INSERT INTO movements(sku_id,kind,qty,reference,reference_key,actor) VALUES(?,"receipt",?,?,?,?)',(sku_id,line['quantity'],ref,reference_key(ref),request.state.user)).lastrowid
    movement_ids.append(movement_id);event(c,request.state.user,f'import approved DocFlow receipt correlation={correlation}','movement',movement_id)
   response={'import_id':import_id,'imported':len(d['lines']),'document_id':payload.document_id,'movement_ids':movement_ids,'source_id':d['source_id'],'source_fingerprint':d['source_fingerprint'],'correlation_id':correlation,'status':'committed','idempotent_replay':False}

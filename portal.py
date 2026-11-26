@@ -19,6 +19,10 @@ PRODUCTS = [
 ]
 
 
+def route_path(target):
+    return target.partition("?")[0] or "/"
+
+
 def product_ports():
     configured = os.getenv("NXZENAI_PRODUCT_PORTS", "")
     if configured:
@@ -66,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
+        path = route_path(self.path)
         if path in ("/", "/index.html"):
             self.send_content(PAGE, "text/html; charset=utf-8")
         elif path == "/health":

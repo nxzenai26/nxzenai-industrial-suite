@@ -11,6 +11,9 @@ import fitz
 from security import require_roles
 
 BASE=Path(__file__).resolve().parent
+import sys
+sys.path.insert(0,str(BASE.parent))
+from shared.csv_security import neutralize_csv_row
 DB=Path(os.environ.get('APP_DB',str(BASE/'docflow.db')))
 app=FastAPI(title='NxZenAI DocFlow',version='4.0.0')
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
@@ -132,11 +135,13 @@ def line_items(document_id,connection=None):
 def matching(doc,all_docs,connection=None):
  if doc['kind']!='Invoice':return {'result':'not_applicable','reason':'Only invoices require three-way matching'}
  if not doc['po_ref']:return {'result':'needs_review','reason':'Invoice has no PO reference'}
- po=next((d for d in all_docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(doc['po_ref'])),None)
- if not po:return {'result':'missing_po','reason':'Purchase order not uploaded'}
+ numbered=[d for d in all_docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(doc['po_ref'])]
+ po=next((d for d in numbered if identity_key(d['vendor'])==identity_key(doc['vendor'])),None)
+ if not po:
+  if numbered:return {'result':'mismatch','reason':'Supplier name differs from purchase order','discrepancies':['Supplier name differs from purchase order'],'reviewed_quantities':[]}
+  return {'result':'missing_po','reason':'Purchase order not uploaded'}
  if po['status']!='approved':return {'result':'unapproved_po','reason':'Purchase order must be approved before invoice approval'}
- if identity_key(doc['vendor'])!=identity_key(po['vendor']):return {'result':'mismatch','reason':'Supplier name differs from purchase order','discrepancies':['Supplier name differs from purchase order'],'reviewed_quantities':[]}
- receipts=[d for d in all_docs if d['kind']=='GRN' and identity_key(d['po_ref'])==identity_key(doc['po_ref']) and d['status']=='approved']
+ receipts=[d for d in all_docs if d['kind']=='GRN' and identity_key(d['po_ref'])==identity_key(doc['po_ref']) and identity_key(d['vendor'])==identity_key(po['vendor']) and d['status']=='approved']
  if not receipts:return {'result':'missing_grn','reason':'No approved goods receipt for this purchase order'}
  if any(identity_key(d['vendor'])!=identity_key(po['vendor']) for d in receipts):return {'result':'mismatch','reason':'Approved goods receipt supplier differs from purchase order','discrepancies':['Approved goods receipt supplier differs from purchase order'],'reviewed_quantities':[]}
  invoice_lines={x['sku']:x for x in line_items(doc['id'],connection)}
@@ -147,7 +152,7 @@ def matching(doc,all_docs,connection=None):
   y=po_lines[sku]
   # Partial invoices are valid provided cumulative approved invoices do not exceed
   # ordered quantity or the total quantity confirmed received.
-  already=sum(z['quantity'] for previous in all_docs if previous['kind']=='Invoice' and previous['id']!=doc['id'] and identity_key(previous['po_ref'])==identity_key(doc['po_ref']) and previous['status']=='approved' for z in line_items(previous['id'],connection) if z['sku']==sku)
+  already=sum(z['quantity'] for previous in all_docs if previous['kind']=='Invoice' and previous['id']!=doc['id'] and identity_key(previous['po_ref'])==identity_key(doc['po_ref']) and identity_key(previous['vendor'])==identity_key(po['vendor']) and previous['status']=='approved' for z in line_items(previous['id'],connection) if z['sku']==sku)
   received=sum(z['quantity'] for receipt in receipts for z in line_items(receipt['id'],connection) if z['sku']==sku)
   reviewed.append({'sku':sku,'invoice_qty':x['quantity'],'previously_approved_invoice_qty':already,'cumulative_invoice_qty':already+x['quantity'],'ordered_qty':y['quantity'],'approved_received_qty':received,'remaining_order_qty_before_invoice':max(0,y['quantity']-already),'remaining_received_qty_before_invoice':max(0,received-already)})
   if already+x['quantity']>y['quantity']+0.0001:discrepancies.append(f'Cumulative invoiced quantity exceeds ordered quantity for {sku}')
@@ -158,14 +163,15 @@ def matching(doc,all_docs,connection=None):
  return {'result':'matched','reason':'Invoice line items and cumulative billed quantities are within approved PO and receipt limits','discrepancies':[],'reviewed_quantities':reviewed,'po_id':po['id'],'receipt_ids':[r['id'] for r in receipts]}
 
 def validate_grn(doc,all_docs,connection):
- po=next((d for d in all_docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(doc['po_ref'])),None)
- if not po:return 'Purchase order not uploaded'
+ numbered=[d for d in all_docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(doc['po_ref'])]
+ po=next((d for d in numbered if identity_key(d['vendor'])==identity_key(doc['vendor'])),None)
+ if not po:return 'Goods receipt supplier differs from purchase order' if numbered else 'Purchase order not uploaded'
  if po['status']!='approved':return 'Purchase order must be approved before goods receipt approval'
  if identity_key(doc['vendor'])!=identity_key(po['vendor']):return 'Goods receipt supplier differs from purchase order'
  po_lines={x['sku']:x for x in line_items(po['id'],connection)}
  grn_lines={x['sku']:x for x in line_items(doc['id'],connection)}
  if not set(grn_lines).issubset(po_lines):return 'Goods receipt contains lines absent from purchase order'
- previous=[d for d in all_docs if d['kind']=='GRN' and d['id']!=doc['id'] and d['status']=='approved' and identity_key(d['po_ref'])==identity_key(doc['po_ref'])]
+ previous=[d for d in all_docs if d['kind']=='GRN' and d['id']!=doc['id'] and d['status']=='approved' and identity_key(d['po_ref'])==identity_key(doc['po_ref']) and identity_key(d['vendor'])==identity_key(po['vendor'])]
  for sku,line in grn_lines.items():
   received=sum(x['quantity'] for d in previous for x in line_items(d['id'],connection) if x['sku']==sku)
   if received+line['quantity']>po_lines[sku]['quantity']+.0001:return f'Cumulative received quantity exceeds ordered quantity for {sku}'
@@ -200,7 +206,7 @@ def review_doc(document_id:int,review:Review,request:Request):
    if item['kind']=='GRN':
     reason=validate_grn(item,docs,c)
     if reason:raise HTTPException(409,reason)
-    linked_po=next(d for d in docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(item['po_ref']))
+    linked_po=next(d for d in docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(item['po_ref']) and identity_key(d['vendor'])==identity_key(item['vendor']))
   changed=c.execute('UPDATE documents SET status=?,review_note=? WHERE id=? AND status="pending"',(review.status,review.note[:500],document_id))
   if changed.rowcount!=1:raise HTTPException(409,'Document was reviewed concurrently')
   c.execute('INSERT INTO reviews(document_id,actor,from_status,to_status,note) VALUES(?,?,?,?,?)',(document_id,request.state.user,'pending',review.status,review.note[:500]))
@@ -280,8 +286,8 @@ def comparison(document_id:int):
  docs=get_all();doc=next((d for d in docs if d['id']==document_id),None)
  if not doc:raise HTTPException(404,'Document not found')
  m=matching(doc,docs)
- po=next((d for d in docs if d['kind']=='PO' and d['number'].casefold()==doc['po_ref'].casefold()),None)
- grns=[d for d in docs if d['kind']=='GRN' and d['po_ref'].casefold()==doc['po_ref'].casefold()]
+ po=next((d for d in docs if d['kind']=='PO' and identity_key(d['number'])==identity_key(doc['po_ref']) and identity_key(d['vendor'])==identity_key(doc['vendor'])),None)
+ grns=[d for d in docs if d['kind']=='GRN' and identity_key(d['po_ref'])==identity_key(doc['po_ref']) and po and identity_key(d['vendor'])==identity_key(po['vendor'])]
  invoices={x['sku']:x for x in line_items(doc['id'])}
  po_lines={x['sku']:x for x in line_items(po['id'])} if po else {}
  received={}
@@ -292,7 +298,7 @@ def comparison(document_id:int):
  for sku in sorted(set(invoices)|set(po_lines)):
   iv=invoices.get(sku,{}) ; pv=po_lines.get(sku,{})
   i_qty=iv.get('quantity');p_qty=pv.get('quantity');rec=received.get(sku,0)
-  billed=sum(z['quantity'] for d in docs if d['kind']=='Invoice' and d['id']!=doc['id'] and d['po_ref'].casefold()==doc['po_ref'].casefold() and d['status']=='approved' for z in line_items(d['id']) if z['sku']==sku)
+  billed=sum(z['quantity'] for d in docs if d['kind']=='Invoice' and d['id']!=doc['id'] and identity_key(d['po_ref'])==identity_key(doc['po_ref']) and po and identity_key(d['vendor'])==identity_key(po['vendor']) and d['status']=='approved' for z in line_items(d['id']) if z['sku']==sku)
   valid=i_qty is not None and p_qty is not None and i_qty+billed<=p_qty+.0001 and rec+.0001>=i_qty+billed and abs(iv.get('unit_price',-1)-pv.get('unit_price',-2))<.01
   rows.append({'sku':sku,'invoice_qty':i_qty,'po_qty':p_qty,'received_qty':rec,'invoice_price':iv.get('unit_price'),'po_price':pv.get('unit_price'),'valid':valid})
  return {'document':doc,'match':m,'po':po,'grns':grns,'rows':rows}
@@ -302,10 +308,7 @@ def export_csv():
  output=io.StringIO();w=csv.writer(output);w.writerow(['id','filename','kind','number','vendor','amount','po_ref','status','match','review_note'])
  docs=get_all()
  for item in docs:
-  # CSV injection protection for spreadsheet exports
-  def safe(v):
-   s=str(v);return "'"+s if s.startswith(('=','+','-','@')) else s
-  w.writerow([safe(item[x]) for x in ['id','filename','kind','number','vendor','amount','po_ref','status']]+[matching(item,docs)['result'],safe(item['review_note'])])
+  w.writerow(neutralize_csv_row([item[x] for x in ['id','filename','kind','number','vendor','amount','po_ref','status']]+[matching(item,docs)['result'],item['review_note']]))
  output.seek(0)
  return StreamingResponse(iter([output.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment;filename=docflow_review.csv'})
 

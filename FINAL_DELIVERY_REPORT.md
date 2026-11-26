@@ -1,7 +1,7 @@
 # NxZenAI Industrial Suite — final delivery report
 
 Date: 2026-11-26  
-Scope: Checkpoint 3 final integration, QA and local-pilot release  
+Scope: Targeted critical-delivery maintenance release
 Pilot decision: **GO with controls**  
 Enterprise-production decision: **NO-GO**
 
@@ -9,7 +9,7 @@ Enterprise-production decision: **NO-GO**
 
 All eight independently secured applications remain operational on ports 8101–8108 behind the local launchpad on 8100. The launchpad now reports actual bounded service health, presents consistent product/navigation states and discloses separate authentication and analytic limitations. A single fictional industrial scenario, deterministic data and a guided journey cover all products without pretending that contextual examples are connected integrations.
 
-The two existing HTTP integrations passed source validation, authorization, transaction, exactly-once retry, failure visibility, audit correlation, backup/restore and restart checks. The full automated suite, four real Chromium suites, static checks and clean-package start passed. This evidence supports a supervised local pilot only.
+The targeted energy, OEE export, CSV, supplier-governance and DocFlow identity defects are corrected. The two existing HTTP integrations passed source validation, supplier governance, authorization, transaction, exactly-once retry, failure visibility, audit correlation, backup/restore and restart checks. The full automated suite, four real Chromium suites and static checks passed. This evidence supports a supervised local pilot only.
 
 ## Product status
 
@@ -24,31 +24,24 @@ The two existing HTTP integrations passed source validation, authorization, tran
 | Energy Intelligence | PASS | Interval accounting, reset/missing data, cost estimate, action, CSV | No invoiced-charge or savings claim |
 | Industrial Training Hub | PASS | Assignment, learner evidence, trainer assessment, progress | Local-only; no Studio SSO/sync |
 
-## Files created or changed
+## Maintenance source changes
 
-Created:
+- `shared/csv_security.py` and `tests/test_csv_security.py` — suite-wide spreadsheet formula neutralization and bypass/numeric tests.
+- `energy-intelligence/app.py` and tests — transactional append boundary, duplicate/backfill rejection, exact missing-interval accounting and safe export.
+- `industrial-copilot/app.py` and tests — per-record OEE helper, explicitly separate aggregate export fields and selected-filter verification.
+- `inventoryiq/app.py` and tests — governed supplier mappings, auditable receipt-specific exceptions, pre-posting validation and retry test.
+- `docflow/app.py` and tests — normalized supplier-specific PO resolution throughout match, approval and UI comparison.
+- QualityVision, Predictive Maintenance and Training Hub exporters now use the shared CSV helper; InventoryIQ's two generated CSV routes do likewise.
+- Release notes, acceptance matrix, delivery report and `test_all.sh` were updated for the maintenance evidence.
+- The pre-existing dependency/launcher/portal recovery diff was retained and verified rather than discarded.
 
-- `DEMO_GUIDE.md`, `FINAL_DELIVERY_REPORT.md`, `package.json`
-- `prepare_synthetic_demo.py` and `synthetic-demo/` fictional datasets/assets
-- `tests/test_portal.py`
-- `tests/run_suite_smoke_acceptance.py`, `tests/live_suite_smoke.mjs`
-- `tests/verify_package.py`
-
-Changed:
-
-- `portal.py`, `index.html` — health-aware unified launchpad and disclosures
-- `demo_seed.py`, `demo_seed.sh` — removed fixed/displayed demo password
-- `test_all.sh`, `tests/live_browser_acceptance.mjs` — launchpad tests and keyboard assertions
-- `.gitignore` — excludes final browser evidence
-- `README.md`, `RELEASE_NOTES.md`, `RELEASE_GATE.md`, `ACCEPTANCE_MATRIX.md`, `MODULE_CONTRACTS.md`
-
-No product database schema, business database, credential file or retained upload was changed.
+InventoryIQ creates two additive governance tables on connection. Existing business tables and rows are not rewritten. No live application database, credential file or retained upload was opened by the test environments.
 
 ## Actual verification results
 
 | Command | Result |
 |---|---|
-| `./test_all.sh` | PASS — 29/29 (original 27 plus 2 launchpad tests) |
+| `./test_all.sh` | PASS — 37/37 (preserved 32 plus 5 remediation tests) |
 | `.venv/bin/python verify_live.py` | PASS — 12/12 clean-room stages |
 | `tests/run_browser_acceptance.py` | PASS — 57/57, 0 issues |
 | `tests/run_expansion_acceptance.py` | PASS — 16/16, 0 issues |
@@ -74,22 +67,18 @@ Browser total: **125/125** real Chromium checks against real disposable backend 
 
 This is regression evidence, not an independent penetration test.
 
-## Screenshot evidence
+## Screenshot evidence (generated, excluded from archive)
 
-- Original products: `acceptance-evidence/20261126T091135Z/` (six desktop/tablet PNGs)
-- QualityVision and Knowledge: `checkpoint-evidence/20261126T091148Z/` (four PNGs)
-- Maintenance, Energy and Training: `checkpoint2-evidence/20261126T091152Z/` (six PNGs)
-- Launchpad: `final-evidence/20261126T091156Z/` (desktop/tablet PNGs plus results JSON)
+- Original products: `acceptance-evidence/20261126T151917Z/`
+- QualityVision and Knowledge: `checkpoint-evidence/20261126T151954Z/`
+- Maintenance, Energy and Training: `checkpoint2-evidence/20261126T152019Z/`
+- Eight-product launchpad/smoke: `final-evidence/20261126T152306Z/`
 
 Evidence directories are intentionally excluded from the distributable because browser captures can become sensitive in real deployments.
 
 ## Data preservation
 
-All QA used temporary copies, databases and credential paths. Live database hashes at the beginning and end were identical:
-
-- DocFlow: `2c842e58a571a8d6a0f952001e6a8c7110340a89f57edebe3ae3a4bf66dde5be`
-- Copilot: `4fd0b665bea8c4a32eb893b6a072799d5dc22361e65ffb100776decdb25216ed`
-- InventoryIQ: `5b6a3b0a81ded738b3d733efb90d0219f6e6be54ccd8f18399decdb25216ed`
+All QA used temporary copies, databases and credential paths. Twenty-two live database/credential artifacts were hashed at the beginning and after API/browser verification; the path-and-hash sets were identical. Hash values are intentionally omitted from this report.
 
 No live database, credential or retained upload is tracked by Git or included in the archive.
 

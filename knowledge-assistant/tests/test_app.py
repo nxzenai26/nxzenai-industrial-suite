@@ -1,5 +1,6 @@
 import importlib, sys
 from pathlib import Path
+import fitz
 from fastapi.testclient import TestClient
 
 PASSWORD='SecureTestPassword!123'
@@ -8,6 +9,16 @@ def setup(tmp_path,monkeypatch):
  monkeypatch.setenv('APP_DB',str(tmp_path/'knowledge.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp_path/'creds'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD',PASSWORD)
  sys.path.insert(0,str(Path(__file__).parents[1]));sys.modules.pop('app',None);module=importlib.import_module('app');return module,TestClient(module.app)
 def login(c):assert c.post('/api/auth/login',json={'username':'admin','password':PASSWORD}).status_code==200
+
+def test_digital_pdf_text_extraction(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);login(c)
+ pdf=fitz.open();page=pdf.new_page();page.insert_textbox(fitz.Rect(50,50,550,500),'Synthetic PDF SOP\n\nIsolate electrical power at panel PDF-7 and verify zero energy before maintenance.',fontsize=11)
+ raw=pdf.tobytes();pdf.close()
+ uploaded=c.post('/api/documents',data={'title':'Synthetic PDF SOP'},files={'file':('synthetic-sop.pdf',raw,'application/pdf')})
+ assert uploaded.status_code==200,uploaded.text
+ assert uploaded.json()['pages']==1 and uploaded.json()['chunks']>=1
+ answer=c.post('/api/ask',json={'question':'Which panel is used to isolate electrical power?'}).json()
+ assert answer['supported'] and 'PDF-7' in answer['answer']
 
 def test_ingest_retrieve_cite_refuse_reindex_delete_and_persist(tmp_path,monkeypatch):
  module,c=setup(tmp_path,monkeypatch);login(c)

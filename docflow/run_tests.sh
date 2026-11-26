@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")"
-python3 -m pytest -q
+SUITE_PYTHON="$(cd .. && pwd)/.venv/bin/python"
+"$SUITE_PYTHON" -m pytest -q tests

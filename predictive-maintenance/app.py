@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
+from shared.csv_security import neutralize_csv_dict
 DB=Path(os.environ.get('APP_DB',BASE/'maintenance.db'));DETECTOR='rolling-robust-z/1.0';MAX_ROWS=10000
 app=FastAPI(title='NxZenAI Predictive Maintenance',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 def connect():
@@ -140,7 +141,7 @@ def work_history(item:int):
 @app.get('/api/export.csv')
 def export():
  with connect() as c:rows=[dict(x) for x in c.execute('''SELECT e.identifier,s.name sensor,s.unit,r.timestamp,r.value,r.score,r.severity,r.evidence,r.detector_version FROM readings r JOIN equipment e ON e.id=r.equipment_id JOIN sensors s ON s.id=r.sensor_id ORDER BY r.timestamp''')]
- out=io.StringIO();fields=['identifier','sensor','unit','timestamp','value','score','severity','evidence','detector_version'];w=csv.DictWriter(out,fieldnames=fields);w.writeheader();w.writerows(rows);return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="maintenance-readings.csv"'})
+ out=io.StringIO();fields=['identifier','sensor','unit','timestamp','value','score','severity','evidence','detector_version'];w=csv.DictWriter(out,fieldnames=fields);w.writeheader();w.writerows(neutralize_csv_dict(row) for row in rows);return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="maintenance-readings.csv"'})
 @app.get('/api/audit')
 def audit_log(request:Request):
  require_roles(request,'admin','reviewer')

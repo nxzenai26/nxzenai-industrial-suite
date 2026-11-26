@@ -6,6 +6,7 @@ os.environ['APP_DB']=str(test_root/'inventory.db')
 os.environ['APP_CREDENTIAL_FILE']=str(test_root/'admin_credentials')
 sys.path.insert(0,str(base))
 from app import app
+import app as app_module
 c=TestClient(app)
 pwd=(test_root/'admin_credentials').read_text().split('Password: ')[1].strip()
 def login(client=c,user='admin',password=pwd):
@@ -116,3 +117,17 @@ def test_append_only_reversal_authorization_and_balance():
  assert reviewer.post(f'/api/movements/{movement_id}/reverse',json={'reason':'Unauthorized reversal'}).status_code==403
  detail=c.get(f"/api/materials/{item['id']}").json();rows=[x for x in detail['movements'] if x['id'] in (movement_id,reversal.json()['id'])]
  assert len(rows)==2 and sum(x['qty'] for x in rows)==0
+
+def test_docflow_supplier_governance_exception_and_idempotency(monkeypatch):
+ login();item=c.get('/api/overview').json()['items'][0];before=item['on_hand']
+ receipt={'contract_version':'v1','source_system':'docflow','source_type':'approved_goods_receipt','source_id':'docflow:grn:supplier-test','source_record_id':9001,'source_fingerprint':'a'*64,'number':'GRN-SUPPLIER-TEST','vendor':'Ungoverned Supplier','po_ref':'PO-TEST','status':'approved','lines':[{'sku':item['sku'],'quantity':11,'unit_price':0}],'approved_at':'2026-01-01T00:00:00+00:00'}
+ monkeypatch.setattr(app_module,'source_get',lambda *args,**kwargs:receipt)
+ rejected=c.post('/api/integrations/docflow/import',json={'document_id':9001});assert rejected.status_code==422 and 'not governed' in rejected.text
+ assert c.get(f"/api/materials/{item['id']}").json()['on_hand']==before
+ history=c.get('/api/integrations/history').json();assert history[0]['status']=='failed' and history[0]['error']
+ reviewer=TestClient(app);login(reviewer,'reviewer1','StrongDemoPassword!2026')
+ exception=reviewer.post('/api/integrations/docflow/supplier-exceptions',json={'document_id':9001,'sku_id':item['id'],'reason':'Approved one-time alternate shipment'});assert exception.status_code==200,exception.text
+ imported=c.post('/api/integrations/docflow/import',json={'document_id':9001});assert imported.status_code==200,imported.text
+ replay=c.post('/api/integrations/docflow/import',json={'document_id':9001});assert replay.status_code==200 and replay.json()['idempotent_replay'] is True
+ assert c.get(f"/api/materials/{item['id']}").json()['on_hand']==before+11
+ with sqlite3.connect(os.environ['APP_DB']) as db:assert db.execute('SELECT COUNT(*) FROM movements WHERE id=?',(imported.json()['movement_ids'][0],)).fetchone()[0]==1

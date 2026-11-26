@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
+from shared.csv_security import neutralize_csv_dict
 DB=Path(os.environ.get('APP_DB',BASE/'qualityvision.db'))
 MODEL='reference-pixel-comparison/1.0';MAX_BYTES=5_000_000;MAX_DIM=6000
 app=FastAPI(title='NxZenAI QualityVision',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
@@ -105,5 +106,5 @@ def history(request:Request):
 @app.get('/api/export.csv')
 def export_csv():
  with connect() as c:rows=[row_dict(x) for x in c.execute('SELECT * FROM inspections WHERE deleted=0 ORDER BY id')]
- out=io.StringIO();fields=['id','filename','sha256','product','batch','line','reference_id','result','score','confidence','uncertainty','model_version','status','creator','created'];w=csv.DictWriter(out,fieldnames=fields,extrasaction='ignore');w.writeheader();w.writerows(rows)
+ out=io.StringIO();fields=['id','filename','sha256','product','batch','line','reference_id','result','score','confidence','uncertainty','model_version','status','creator','created'];w=csv.DictWriter(out,fieldnames=fields,extrasaction='ignore');w.writeheader();w.writerows(neutralize_csv_dict(row) for row in rows)
  return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="quality-inspections.csv"'})

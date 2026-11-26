@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
+from shared.csv_security import neutralize_csv_row
 DB=Path(os.environ.get('APP_DB',BASE/'training.db'));STUDIO_URL=os.environ.get('NXZENAI_STUDIO_URL','').strip();ROLES=('admin','trainer','learner')
 app=FastAPI(title='NxZenAI Industrial Training Hub',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 PATHWAYS=[('procurement','Procurement automation'),('manufacturing','Manufacturing analytics'),('inventory','Inventory planning'),('vision','Computer vision inspection'),('knowledge','Industrial knowledge retrieval'),('maintenance','Predictive maintenance'),('energy','Energy analysis')]
@@ -41,7 +42,7 @@ def exercises():
 def dataset(item:int):
  with connect() as c:row=c.execute('''SELECT e.*,p.code FROM exercises e JOIN pathways p ON p.id=e.pathway_id WHERE e.id=?''',(item,)).fetchone()
  if not row:raise HTTPException(404,'Exercise not found')
- out=io.StringIO();w=csv.writer(out);w.writerow(['record_id','metric','value','label']);w.writerows([[1,row['code']+'_metric',10,'synthetic_normal'],[2,row['code']+'_metric',25,'synthetic_review']]);return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="{row["dataset_name"]}"'})
+ out=io.StringIO();w=csv.writer(out);w.writerow(['record_id','metric','value','label']);w.writerows(neutralize_csv_row(values) for values in [[1,row['code']+'_metric',10,'synthetic_normal'],[2,row['code']+'_metric',25,'synthetic_review']]);return StreamingResponse(iter([out.getvalue()]),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="{row["dataset_name"]}"'})
 class Assignment(BaseModel):exercise_id:int;learner:str=Field(min_length=3,max_length=80,pattern=r'^[A-Za-z0-9_.-]+$')
 @app.post('/api/assignments')
 def assign(data:Assignment,request:Request):
