@@ -24,3 +24,10 @@ def test_interval_units_duplicates_invalid_and_permissions(tmp_path,monkeypatch)
  neg=b'timestamp,value,unit\n2026-01-01T01:00:00+00:00,-1,kWh\n';assert c.post(f'/api/meters/{mid}/readings/import',files={'file':('bad.csv',neg,'text/csv')}).status_code==422
  assert list(__import__('csv').DictReader(__import__('io').StringIO(c.get('/api/export.csv').text)))[0]['facility'].startswith("'\t=")
  c.post('/api/auth/users',json={'username':'uploader','password':'UploaderPassword!123','role':'uploader'});u=TestClient(m.app);u.post('/api/auth/login',json={'username':'uploader','password':'UploaderPassword!123'});assert u.post('/api/alerts/1/review').status_code==403;assert u.post('/api/actions',json={'meter_id':mid,'title':'Not allowed','owner':'No','note':'Not allowed'}).status_code==403
+
+def test_alert_incident_traceability_and_action_meter_binding(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);first=c.post('/api/meters',json={'identifier':'MTR-A','facility':'Synthetic','reading_type':'interval','expected_interval_min':60,'tariff_per_kwh':1}).json()['id'];second=c.post('/api/meters',json={'identifier':'MTR-B','facility':'Synthetic','reading_type':'interval','expected_interval_min':60,'tariff_per_kwh':1}).json()['id']
+ rows=['timestamp,value,unit']+[f'2026-01-01T{hour:02d}:00:00+00:00,{10 if hour<5 else 30},kWh' for hour in range(7)]
+ assert c.post(f'/api/meters/{first}/readings/import',files={'file':('energy.csv','\n'.join(rows)+'\n','text/csv')}).status_code==200
+ alerts=c.get('/api/alerts').json();assert len(alerts)==2 and len({x['incident_id'] for x in alerts})==1 and all(x['incident_size']==2 for x in alerts)
+ invalid=c.post('/api/actions',json={'meter_id':second,'alert_id':alerts[0]['id'],'title':'Review anomaly','owner':'Energy lead','note':'Synthetic evidence review'});assert invalid.status_code==422 and 'does not belong' in invalid.text

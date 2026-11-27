@@ -230,14 +230,16 @@ class Requisition(BaseModel):
  sku_id:int
  qty:float=Field(gt=0,le=1e9)
  reason:str=Field(min_length=5,max_length=500)
+ allow_overlap:bool=False
 @app.post('/api/requisitions')
 def request_order(r:Requisition,request:Request):
  require_roles(request,'admin','operator')
  with conn() as c:
   skurow(c,r.sku_id)
+  overlapping=[dict(x) for x in c.execute('SELECT id,qty,status,created_by,created FROM requisitions WHERE sku_id=? AND status IN ("draft","approved") ORDER BY id',(r.sku_id,))]
   id=c.execute('INSERT INTO requisitions(sku_id,qty,status,reason,created_by) VALUES(?, ?,"draft",?,?)',(r.sku_id,r.qty,r.reason,request.state.user)).lastrowid
   event(c,request.state.user,'created','requisition',id);c.commit()
- return {'id':id,'status':'draft'}
+ return {'id':id,'status':'draft','overlap_warning':{'message':'Open or approved requisitions already exist for this material; requests remain separate and require independent review.','overlapping_requisition_ids':[x['id'] for x in overlapping]} if overlapping else None}
 class Decision(BaseModel):
  decision:str
  note:str=Field(min_length=3,max_length=500)

@@ -6,6 +6,14 @@ def png(rgb):
  width=height=16;raw=b''.join(b'\x00'+bytes(rgb)*width for _ in range(height))
  def chunk(kind,data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
  return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+def localized_png(rgb,defect):
+ width=height=16;rows=[]
+ for y in range(height):
+  row=[]
+  for x in range(width):row.extend(defect if 6<=x<10 and 6<=y<10 else rgb)
+  rows.append(b'\x00'+bytes(row))
+ def chunk(kind,data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+ return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
 
 def setup(tmp_path,monkeypatch):
  monkeypatch.setenv('APP_DB',str(tmp_path/'qv.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp_path/'creds'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD','SecureTestPassword!123')
@@ -17,7 +25,7 @@ def test_reference_analysis_review_export_and_persistence(tmp_path,monkeypatch):
  module,c=setup(tmp_path,monkeypatch);login(c)
  assert c.post('/api/auth/users',json={'username':'reviewer','password':'ReviewerPassword!123','role':'reviewer'}).status_code==200
  base=c.post('/api/inspections',data={'product':'Bearing','batch':'REF-1','line':'Line A'},files={'image':('reference.png',png((100,100,100)),'image/png')});assert base.status_code==200;base=base.json();assert base['result']=='reference_baseline'
- sample=c.post('/api/inspections',data={'product':'Bearing','batch':'B-1','line':'Line A','reference_id':base['id']},files={'image':('sample.png',png((105,105,105)),'image/png')});assert sample.status_code==200;sample=sample.json();assert sample['result']=='within_reference' and sample['model_version']=='reference-pixel-comparison/1.0'
+ sample=c.post('/api/inspections',data={'product':'Bearing','batch':'B-1','line':'Line A','reference_id':base['id']},files={'image':('sample.png',png((105,105,105)),'image/png')});assert sample.status_code==200;sample=sample.json();assert sample['result']=='within_reference' and sample['model_version']=='registered-local-difference/2.0'
  assert c.post(f"/api/inspections/{sample['id']}/review",json={'decision':'accepted','note':'maker attempt'}).status_code==403
  reviewer=TestClient(module.app);login(reviewer,'reviewer','ReviewerPassword!123');approved=reviewer.post(f"/api/inspections/{sample['id']}/review",json={'decision':'accepted','note':'Independent visual confirmation'});assert approved.status_code==200
  assert reviewer.get('/api/export.csv').status_code==200
@@ -31,3 +39,11 @@ def test_invalid_duplicate_and_mismatch_inputs(tmp_path,monkeypatch):
  body=png((20,30,40));first=c.post('/api/inspections',data={'product':'X','batch':'B','line':'L'},files={'image':('x.png',body,'image/png')});assert first.status_code==200
  duplicate=c.post('/api/inspections',data={'product':'X','batch':'B2','line':'L'},files={'image':('x.png',body,'image/png')});assert duplicate.status_code==409
  wrong=c.post('/api/inspections',data={'product':'Other','batch':'B2','line':'L','reference_id':first.json()['id']},files={'image':('y.png',png((80,90,100)),'image/png')});assert wrong.status_code==422
+
+def test_localized_difference_evidence_requires_human_review(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);login(c)
+ base=c.post('/api/inspections',data={'product':'Bracket','batch':'REF','line':'L'},files={'image':('reference.png',png((100,100,100)),'image/png')}).json()
+ result=c.post('/api/inspections',data={'product':'Bracket','batch':'CANDIDATE','line':'L','reference_id':base['id']},files={'image':('candidate.png',localized_png((100,100,100),(15,15,15)),'image/png')})
+ assert result.status_code==200;body=result.json();assert body['result']=='needs_investigation';assert body['confidence'] is None
+ assert body['evidence']['changed_area_pct']>=.1 and body['evidence']['human_review_required'] is True and body['evidence']['bounding_box']
+ mask=c.get(f"/api/inspections/{body['id']}/evidence.pgm");assert mask.status_code==200 and mask.content.startswith(b'P5\n16 16\n255\n')

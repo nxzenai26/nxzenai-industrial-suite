@@ -131,3 +131,9 @@ def test_docflow_supplier_governance_exception_and_idempotency(monkeypatch):
  replay=c.post('/api/integrations/docflow/import',json={'document_id':9001});assert replay.status_code==200 and replay.json()['idempotent_replay'] is True
  assert c.get(f"/api/materials/{item['id']}").json()['on_hand']==before+11
  with sqlite3.connect(os.environ['APP_DB']) as db:assert db.execute('SELECT COUNT(*) FROM movements WHERE id=?',(imported.json()['movement_ids'][0],)).fetchone()[0]==1
+
+def test_overlapping_requisition_returns_visible_warning_without_merging():
+ login();material={'sku':'OVERLAP-TEST','name':'Overlap Test Material','category':'Test','unit':'pcs','unit_cost':1,'supplier':'Test Supplier','lead_days':1,'safety_stock':0,'min_order':1,'location':'Test area'};sku=c.post('/api/materials',json=material).json()['id'];payload={'sku_id':sku,'qty':10,'reason':'Synthetic replenishment requirement'}
+ first=c.post('/api/requisitions',json=payload);assert first.status_code==200
+ second=c.post('/api/requisitions',json=payload);assert second.status_code==200 and first.json()['id'] in second.json()['overlap_warning']['overlapping_requisition_ids']
+ assert second.json()['id']!=first.json()['id']

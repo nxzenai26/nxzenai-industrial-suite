@@ -114,7 +114,15 @@ def meter_detail(item:int):
  return {'meter':dict(meter),'readings':local,'daily':daily,'weekly':weekly,'monthly':monthly,'assumptions':{'timezone':str(LOCAL_ZONE),'cost':'Estimate only; not an invoiced charge','tariff_per_kwh':meter['tariff_per_kwh']}}
 @app.get('/api/alerts')
 def alerts():
- with connect() as c:return [dict(x) for x in c.execute('SELECT a.*,m.identifier FROM alerts a JOIN meters m ON m.id=a.meter_id ORDER BY a.id DESC')]
+ with connect() as c:rows=[dict(x) for x in c.execute('''SELECT a.*,m.identifier,m.expected_interval_min,r.timestamp,r.consumption_kwh observed_consumption_kwh,r.demand_kw,r.anomaly,r.evidence FROM alerts a JOIN meters m ON m.id=a.meter_id JOIN readings r ON r.id=a.reading_id ORDER BY a.meter_id,r.timestamp''')]
+ incident=0;previous={};groups={}
+ for row in rows:
+  prior=previous.get(row['meter_id']);current=datetime.fromisoformat(row['timestamp'])
+  contiguous=prior and row['anomaly']==prior['anomaly'] and (current-prior['time']).total_seconds()<=row['expected_interval_min']*90
+  if not contiguous:incident+=1
+  row['incident_id']=f'ENERGY-{incident:06d}';previous[row['meter_id']]={'time':current,'anomaly':row['anomaly']};groups[row['incident_id']]=groups.get(row['incident_id'],0)+1
+ for row in rows:row['incident_size']=groups[row['incident_id']]
+ return list(reversed(rows))
 @app.post('/api/alerts/{item}/review')
 def review_alert(item:int,request:Request):
  require_roles(request,'admin','reviewer')
@@ -128,6 +136,7 @@ def create_action(data:Action,request:Request):
  require_roles(request,'admin','operator')
  with connect() as c:
   if not c.execute('SELECT 1 FROM meters WHERE id=?',(data.meter_id,)).fetchone():raise HTTPException(404,'Meter not found')
+  if data.alert_id and not c.execute('SELECT 1 FROM alerts WHERE id=? AND meter_id=?',(data.alert_id,data.meter_id)).fetchone():raise HTTPException(422,'Alert does not belong to selected meter')
   cur=c.execute('INSERT INTO actions(meter_id,alert_id,title,owner,status,note,creator) VALUES(?,?,?,?,"open",?,?)',(data.meter_id,data.alert_id,data.title,data.owner,data.note,request.state.user));item=cur.lastrowid;c.execute('INSERT INTO action_history(action_id,actor,status,note) VALUES(?,?,"open",?)',(item,request.state.user,data.note));c.commit()
  audit(request.state.user,'created','action',item);return {'id':item,'status':'open'}
 @app.post('/api/actions/{item}/close')

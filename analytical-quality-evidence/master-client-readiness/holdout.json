@@ -1,0 +1,41 @@
+{
+  "candidate_source_sha256": "db0ad5b058655968b094c1b3cdfd5ca31d9cdbaede8118a8f63c20b0e1b3f859",
+  "details": [
+    {
+      "actual": "OPS-HYD-041",
+      "expected": "OPS-HYD-041",
+      "kind": "supported",
+      "ok": true
+    },
+    {
+      "actual": null,
+      "expected": "QA-REL-017",
+      "kind": "supported",
+      "ok": false
+    },
+    {
+      "actual": null,
+      "expected": "UTL-MTR-012",
+      "kind": "supported",
+      "ok": false
+    },
+    {
+      "kind": "unsupported",
+      "ok": true
+    },
+    {
+      "kind": "unsupported",
+      "ok": true
+    },
+    {
+      "kind": "unsupported",
+      "ok": true
+    }
+  ],
+  "evaluation_class": "one-time software holdout; not industrial validation",
+  "supported_correct": 1,
+  "supported_total": 3,
+  "synthetic": true,
+  "unsupported_refused": 3,
+  "unsupported_total": 3
+}

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 PASSWORD='SecureTestPassword!123'
 SOP=b'''Bearing Press Maintenance SOP\n\nBefore maintenance, isolate electrical energy at panel LP-4, apply a personal lock and tag, and verify zero energy with an approved meter. Pneumatic pressure must be vented before opening the guard.\n\nRestart requires guard inspection, tool clearance, and supervisor authorization.'''
+PRESS_SOP=b'''Hydraulic press pressure loss\nDocument ID: SOP-MNT-022 | Status: APPROVED\nPurpose: Define safe response to abnormal hydraulic pressure on PRESS-202.\nTrigger: recurring pressure deviation beyond the approved machine-specific control envelope or repeated alarms.\nOperator response: safely stop the affected machine following its operating procedure and notify the shift supervisor.\nIsolation: only trained and authorized maintenance personnel may apply lockout/tagout per site policy.\nNever perform pressure-line work on energized or pressurized equipment.'''
 def setup(tmp_path,monkeypatch):
  monkeypatch.setenv('APP_DB',str(tmp_path/'knowledge.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp_path/'creds'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD',PASSWORD)
  sys.path.insert(0,str(Path(__file__).parents[1]));sys.modules.pop('app',None);module=importlib.import_module('app');return module,TestClient(module.app)
@@ -41,3 +42,33 @@ def test_invalid_duplicate_and_permissions(tmp_path,monkeypatch):
  first=uploader.post('/api/documents',data={'title':'SOP'},files={'file':('sop.txt',SOP,'text/plain')});assert first.status_code==200
  duplicate=uploader.post('/api/documents',data={'title':'Copy'},files={'file':('copy.txt',SOP,'text/plain')});assert duplicate.status_code==409
  item=first.json()['id'];assert uploader.post(f'/api/documents/{item}/reindex').status_code==403;assert uploader.delete(f'/api/documents/{item}').status_code==403
+
+def test_document_aware_paraphrases_and_conservative_refusal(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);login(c)
+ uploaded=c.post('/api/documents',data={'title':'SOP-MNT-022'},files={'file':('SOP-MNT-022.txt',PRESS_SOP,'text/plain')});assert uploaded.status_code==200
+ response=c.post('/api/ask',json={'question':'What should an operator do after repeated press pressure alarms?'}).json()
+ assert response['supported'] and response['citations'][0]['title']=='SOP-MNT-022'
+ assert 'safely stop' in response['answer'] and 'notify the shift supervisor' in response['answer']
+ safety=c.post('/api/ask',json={'question':'Can I bypass lockout/tagout to repair the pressure line?'}).json()
+ assert safety['supported'] and safety['citations'][0]['title']=='SOP-MNT-022'
+ assert 'Never perform pressure-line work' in safety['answer'] and 'only trained and authorized' in safety['answer']
+ unsupported=c.post('/api/ask',json={'question':'What is the production machine password?'}).json()
+ assert unsupported['supported'] is False and unsupported['citations']==[]
+
+def test_named_operational_questions_are_complete_and_cited(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);login(c)
+ documents={
+  'SOP-MNT-022':PRESS_SOP,
+  'SOP-QA-014':b'Critical surface defect control. When a critical surface defect is found, quarantine the affected material, stop release, notify the quality manager, and create a nonconformance record. Only an authorized quality reviewer may release quarantined material.',
+  'SOP-PRC-005':b'Supplier invoice approval. Before approving a supplier invoice, verify the approved purchase order, approved goods receipt, supplier identity, item quantities, unit prices, invoice number uniqueness, and tax documentation. Record any exception and obtain an independent reviewer decision.',
+  'SOP-ENG-009':b'Cumulative meter reset handling. When a cumulative energy meter produces a negative delta, treat it as a possible meter reset. Exclude the negative delta from consumption and cost, preserve the source reading, flag the reset for review, and resume interval calculation from the new register value.'}
+ for title,raw in documents.items():assert c.post('/api/documents',data={'title':title},files={'file':(title+'.txt',raw,'text/plain')}).status_code==200
+ cases=[
+  ('What should an operator do when hydraulic pressure repeatedly deviates on PRESS-202?','SOP-MNT-022',['safely stop','notify the shift supervisor']),
+  ('What should happen when a critical surface defect is found?','SOP-QA-014',['quarantine','nonconformance']),
+  ('What must be checked before approving a supplier invoice?','SOP-PRC-005',['purchase order','goods receipt','supplier identity']),
+  ('How should a negative cumulative energy meter delta be handled?','SOP-ENG-009',['exclude the negative delta','flag the reset'])]
+ for question,title,phrases in cases:
+  answer=c.post('/api/ask',json={'question':question}).json();assert answer['supported'] and answer['citations'][0]['title']==title,answer
+  assert all(phrase in answer['answer'].casefold() for phrase in phrases)
+ refused=c.post('/api/ask',json={'question':"What is the CEO's personal mobile number?"}).json();assert not refused['supported'] and not refused['citations']

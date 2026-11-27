@@ -1,0 +1,165 @@
+{
+  "knowledge": {
+    "details": [
+      {
+        "actual": "SOP-MNT-DEV",
+        "expected": "SOP-MNT-DEV",
+        "kind": "supported",
+        "ok": true
+      },
+      {
+        "actual": "SOP-QA-DEV",
+        "expected": "SOP-QA-DEV",
+        "kind": "supported",
+        "ok": true
+      },
+      {
+        "actual": "SOP-ENG-DEV",
+        "expected": "SOP-ENG-DEV",
+        "kind": "supported",
+        "ok": true
+      },
+      {
+        "kind": "unsupported",
+        "ok": true
+      },
+      {
+        "kind": "unsupported",
+        "ok": true
+      },
+      {
+        "kind": "unsupported",
+        "ok": true
+      }
+    ],
+    "supported_correct": 3,
+    "supported_total": 3,
+    "unsupported_refused": 3,
+    "unsupported_total": 3
+  },
+  "predictive_maintenance": {
+    "event_recall": 1.0,
+    "events": 2,
+    "false_incidents": 0,
+    "false_incidents_per_asset_week": 0.0,
+    "incidents": 2,
+    "latency_hours": [
+      2.0,
+      2.0
+    ],
+    "matched_events": 2
+  },
+  "qualityvision": {
+    "cases": [
+      {
+        "changed_area_pct": 0.6944,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.2891,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.5666,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.8789,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.5666,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.3906,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.5666,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.4163,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.2713,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.2713,
+        "expected_defect": true,
+        "result": "needs_investigation"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      },
+      {
+        "changed_area_pct": 0.0,
+        "expected_defect": false,
+        "result": "within_reference"
+      }
+    ],
+    "fn": 0,
+    "fp": 0,
+    "recall": 1.0,
+    "specificity": 1.0,
+    "tn": 10,
+    "tp": 10
+  },
+  "seed": 29021,
+  "split": "calibration",
+  "synthetic": true
+}

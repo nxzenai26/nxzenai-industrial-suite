@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib, os, re, sqlite3, sys
+import hashlib, math, os, re, sqlite3, sys, unicodedata
 from datetime import datetime, timezone
 import fitz
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
-DB=Path(os.environ.get('APP_DB',BASE/'knowledge.db'));MAX_BYTES=3_000_000;MAX_PAGES=30;INDEX_VERSION='lexical-bm25-lite/1.0'
+DB=Path(os.environ.get('APP_DB',BASE/'knowledge.db'));MAX_BYTES=3_000_000;MAX_PAGES=30;INDEX_VERSION='lexical-document-bm25/2.1'
 app=FastAPI(title='NxZenAI Industrial Knowledge Assistant',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 
 def connect():
@@ -21,7 +21,16 @@ def connect():
 connect().close();security_event=install_security(app,DB,BASE)
 def audit(actor,event,item=None):
  with connect() as c:c.execute('INSERT INTO audit(actor,event,document_id) VALUES(?,?,?)',(actor,event,item));c.commit()
-def terms(text):return [x for x in re.findall(r'[a-z0-9]{2,}',text.casefold()) if x not in {'the','and','for','that','with','from','this','what','when','where','how','are','was'}]
+STOPWORDS={'a','after','an','and','are','can','do','does','for','from','handle','handled','how','i','in','is','it','may','of','on','should','that','the','this','to','under','use','used','was','what','when','where','which','who','with','without'}
+SYNONYMS={'alarms':'alarm','alerts':'alarm','warning':'alarm','warnings':'alarm','alarm':'alarm','recurring':'repeat','repeated':'repeat','repeat':'repeat','repair':'maintenance','repairs':'maintenance','maintain':'maintenance','maintenance':'maintenance','loto':'lockout','authorised':'authorized','authorization':'authorized','authorisation':'authorized','stopped':'stop','stopping':'stop','stops':'stop','safely':'safe','reconciled':'reconcile','reconciliation':'reconcile','recalculation':'reconcile','observation':'reading','observations':'reading','values':'reading','value':'reading','old':'backdated','late':'backdated','quarantined':'quarantine','held':'quarantine','hold':'quarantine','parts':'material','part':'material','batch':'material','invoice':'invoice','bill':'invoice','approve':'release','approved':'release','clear':'release','cleared':'release','deviation':'deviate','deviates':'deviate','deviating':'deviate','notify':'notify','notification':'notify','inform':'notify','report':'notify','check':'verify','checked':'verify','inspection':'verify','inspect':'verify'}
+def terms(text):
+ text=unicodedata.normalize('NFKC',text).casefold().replace('lock-out','lockout').replace('tag-out','tagout')
+ output=[]
+ for token in re.findall(r'[a-z0-9]+',text):
+  if len(token)<2 or token in STOPWORDS:continue
+  if token not in SYNONYMS and len(token)>4 and token.endswith('s') and not token.endswith('ss'):token=token[:-1]
+  output.append(SYNONYMS.get(token,token))
+ return output
 def extract(raw,name):
  if name.lower().endswith('.pdf'):
   if not raw.startswith(b'%PDF'):raise HTTPException(415,'PDF signature is invalid')
@@ -108,25 +117,41 @@ def delete(item:int,request:Request):
  audit(request.state.user,'soft-deleted and deindexed',item);return {'id':item,'status':'deleted'}
 class Question(BaseModel):question:str=Field(min_length=3,max_length=500)
 def retrieve(question,limit=5):
- query=terms(question)
+ query=set(terms(question))
  if not query:return []
- with connect() as c:rows=c.execute('''SELECT c.*,d.title,d.filename FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.deleted=0 AND d.status='indexed' ''').fetchall()
- ranked=[]
- for row in rows:
-  words=row['search_text'].split();matches=sum(1 for q in set(query) if q in words);score=matches/max(1,len(set(query)))
-  if matches:ranked.append((score,matches,dict(row)))
- ranked.sort(key=lambda x:(x[0],x[1]),reverse=True);return [{**x[2],'score':round(x[0],3)} for x in ranked[:limit]]
+ with connect() as c:rows=[dict(x) for x in c.execute('''SELECT c.*,d.title,d.filename FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.deleted=0 AND d.status='indexed' ORDER BY c.document_id,c.ordinal''')]
+ if not rows:return []
+ token_rows=[terms(row['text']) for row in rows];count=len(rows);avg_len=sum(map(len,token_rows))/count
+ frequency={term:sum(term in set(words) for words in token_rows) for term in query}
+ idf={term:math.log(1+(count-frequency[term]+.5)/(frequency[term]+.5)) for term in query};total_weight=sum(idf.values()) or 1;ranked=[]
+ for index,row in enumerate(rows):
+  neighbours=[index]
+  if index and rows[index-1]['document_id']==row['document_id'] and rows[index-1]['page']==row['page']:neighbours.insert(0,index-1)
+  if index+1<count and rows[index+1]['document_id']==row['document_id'] and rows[index+1]['page']==row['page']:neighbours.append(index+1)
+  words=[]
+  for neighbour in neighbours:words.extend(token_rows[neighbour])
+  counts={term:words.count(term) for term in query};matched={term for term,value in counts.items() if value}
+  if not matched:continue
+  length=max(1,len(words));score=0
+  for term in query:
+   tf=counts[term]
+   if tf:score+=idf[term]*(tf*2.2)/(tf+1.2*(.25+.75*length/max(1,avg_len*len(neighbours))))
+  coverage=sum(idf[term] for term in matched)/total_weight;passage=' '.join(rows[neighbour]['text'] for neighbour in neighbours);document_terms=set(term for position,words_in_row in enumerate(token_rows) if rows[position]['document_id']==row['document_id'] for term in words_in_row);document_matched=query&document_terms;document_coverage=sum(idf[term] for term in document_matched)/total_weight
+  ranked.append({**row,'passage':passage,'score':round(score,3),'coverage':round(coverage,3),'document_coverage':round(document_coverage,3),'matched_terms':sorted(matched)})
+ ranked.sort(key=lambda x:(x['document_coverage'],x['score'],x['coverage'],len(x['matched_terms']),-x['document_id'],-x['ordinal']),reverse=True)
+ if not ranked:return []
+ best_document=ranked[0]['document_id'];return [x for x in ranked if x['document_id']==best_document][:limit]
 @app.get('/api/search')
 def search(q:str=Query(min_length=2,max_length=300)):return retrieve(q)
 @app.post('/api/ask')
 def ask(data:Question,request:Request):
- hits=retrieve(data.question);supported=bool(hits and hits[0]['score']>=0.34)
+ hits=retrieve(data.question);supported=bool(hits and hits[0]['document_coverage']>=0.52 and len(hits[0]['matched_terms'])>=2)
  if supported:
-  citations=[{'chunk_id':x['id'],'document_id':x['document_id'],'title':x['title'],'filename':x['filename'],'page':x['page'],'section':x['section'],'passage':x['text'],'score':x['score']} for x in hits[:3]]
+  citations=[{'chunk_id':x['id'],'document_id':x['document_id'],'title':x['title'],'filename':x['filename'],'page':x['page'],'section':x['section'],'passage':x['passage'],'score':x['score'],'coverage':x['coverage'],'document_coverage':x['document_coverage'],'matched_terms':x['matched_terms']} for x in hits[:3]]
   answer='Evidence found: '+citations[0]['passage']
  else:citations=[];answer='Insufficient evidence in the indexed knowledge library. No answer was generated.'
  with connect() as c:c.execute('INSERT INTO queries(actor,question,supported,document_ids) VALUES(?,?,?,?)',(request.state.user,data.question,int(supported),','.join(str(x['document_id']) for x in citations)));c.commit()
- audit(request.state.user,'asked supported question' if supported else 'asked unsupported question');return {'supported':supported,'answer':answer,'citations':citations,'method':'lexical retrieval with extractive evidence; no LLM generation'}
+ audit(request.state.user,'asked supported question' if supported else 'asked unsupported question');return {'supported':supported,'answer':answer,'citations':citations,'method':'document-aware BM25 lexical retrieval with extractive evidence; no LLM generation'}
 @app.get('/api/chunks/{item}')
 def passage(item:int):
  with connect() as c:row=c.execute('''SELECT c.*,d.title FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.id=? AND d.deleted=0''',(item,)).fetchone()

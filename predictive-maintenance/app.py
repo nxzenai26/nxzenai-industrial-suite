@@ -8,17 +8,23 @@ from pydantic import BaseModel,Field
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
 from shared.csv_security import neutralize_csv_dict
-DB=Path(os.environ.get('APP_DB',BASE/'maintenance.db'));DETECTOR='rolling-robust-z/1.0';MAX_ROWS=10000
+DB=Path(os.environ.get('APP_DB',BASE/'maintenance.db'));DETECTOR='seasonal-persistent-z/2.0';MAX_ROWS=10000;BASELINE_PERIODS=7;PERSISTENCE_WINDOW=5;PERSISTENCE_REQUIRED=3;INCIDENT_GAP_HOURS=6
 app=FastAPI(title='NxZenAI Predictive Maintenance',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 def connect():
  c=sqlite3.connect(DB,timeout=20);c.row_factory=sqlite3.Row
  c.execute('CREATE TABLE IF NOT EXISTS equipment(id INTEGER PRIMARY KEY AUTOINCREMENT,identifier TEXT UNIQUE NOT NULL,type TEXT NOT NULL,site TEXT NOT NULL,line TEXT NOT NULL,metadata TEXT NOT NULL,creator TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS sensors(id INTEGER PRIMARY KEY AUTOINCREMENT,equipment_id INTEGER NOT NULL,name TEXT NOT NULL,unit TEXT NOT NULL,min_value REAL NOT NULL,max_value REAL NOT NULL,warning_z REAL NOT NULL,critical_z REAL NOT NULL,UNIQUE(equipment_id,name))')
+ sensor_columns={x[1] for x in c.execute('PRAGMA table_info(sensors)')}
+ if 'aliases_json' not in sensor_columns:c.execute("ALTER TABLE sensors ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'")
  c.execute('CREATE TABLE IF NOT EXISTS readings(id INTEGER PRIMARY KEY AUTOINCREMENT,equipment_id INTEGER NOT NULL,sensor_id INTEGER NOT NULL,timestamp TEXT NOT NULL,value REAL NOT NULL,score REAL,severity TEXT NOT NULL,evidence TEXT NOT NULL,detector_version TEXT NOT NULL,UNIQUE(sensor_id,timestamp))')
  c.execute('CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT,reading_id INTEGER UNIQUE NOT NULL,equipment_id INTEGER NOT NULL,severity TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT "open",acknowledged_by TEXT,acknowledged_at TEXT,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS work_orders(id INTEGER PRIMARY KEY AUTOINCREMENT,alert_id INTEGER,equipment_id INTEGER NOT NULL,title TEXT NOT NULL,assignee TEXT NOT NULL,status TEXT NOT NULL,notes TEXT NOT NULL,creator TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS work_order_history(id INTEGER PRIMARY KEY AUTOINCREMENT,work_order_id INTEGER NOT NULL,actor TEXT NOT NULL,status TEXT NOT NULL,note TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
- c.execute('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT NOT NULL,event TEXT NOT NULL,entity TEXT NOT NULL,entity_id INTEGER,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');c.commit();return c
+ c.execute('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT NOT NULL,event TEXT NOT NULL,entity TEXT NOT NULL,entity_id INTEGER,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+ columns={x[1] for x in c.execute('PRAGMA table_info(alerts)')}
+ for name,definition in {'last_reading_id':'INTEGER','occurrences':'INTEGER NOT NULL DEFAULT 1','event_start':'TEXT','event_end':'TEXT','detector_version':'TEXT','evidence':'TEXT','updated':'TEXT'}.items():
+  if name not in columns:c.execute(f'ALTER TABLE alerts ADD COLUMN {name} {definition}')
+ c.commit();return c
 connect().close();security_event=install_security(app,DB,BASE)
 def audit(actor,event,entity,item=None):
  with connect() as c:c.execute('INSERT INTO audit(actor,event,entity,entity_id) VALUES(?,?,?,?)',(actor,event,entity,item));c.commit()
@@ -28,7 +34,7 @@ def parse_time(value):
  if d.tzinfo is None:raise HTTPException(422,'Timestamps must include an explicit timezone')
  return d.astimezone(timezone.utc).isoformat()
 class Sensor(BaseModel):
- name:str=Field(min_length=1,max_length=80);unit:str=Field(min_length=1,max_length=30);min_value:float;max_value:float;warning_z:float=3;critical_z:float=5
+ name:str=Field(min_length=1,max_length=80);unit:str=Field(min_length=1,max_length=30);min_value:float;max_value:float;warning_z:float=3;critical_z:float=5;aliases:list[str]=[]
 class Equipment(BaseModel):
  identifier:str=Field(min_length=2,max_length=80,pattern=r'^[A-Za-z0-9_.-]+$');type:str=Field(min_length=2,max_length=100);site:str=Field(min_length=2,max_length=100);line:str=Field(min_length=1,max_length=100);metadata:dict={};sensors:list[Sensor]
 @app.get('/',response_class=HTMLResponse)
@@ -39,24 +45,29 @@ def health():return {'status':'healthy','service':'predictive-maintenance','dete
 def create_equipment(data:Equipment,request:Request):
  require_roles(request,'admin','operator')
  if not data.sensors:raise HTTPException(422,'At least one sensor configuration is required')
- if len({x.name.casefold() for x in data.sensors})!=len(data.sensors):raise HTTPException(422,'Sensor names must be unique')
+ identities=[]
  for s in data.sensors:
   if not all(map(math.isfinite,[s.min_value,s.max_value,s.warning_z,s.critical_z])) or s.min_value>=s.max_value or not 0<s.warning_z<s.critical_z:raise HTTPException(422,'Invalid sensor range or anomaly thresholds')
+  aliases=[a.strip() for a in s.aliases if a.strip()]
+  if len(aliases)>20 or any(len(a)>80 for a in aliases):raise HTTPException(422,'A sensor supports at most 20 aliases of 80 characters each')
+  identities.extend([s.name.casefold(),*(a.casefold() for a in aliases)])
+ if len(set(identities))!=len(identities):raise HTTPException(422,'Sensor names and aliases must be unique for the equipment')
  try:
   with connect() as c:
    c.execute('BEGIN IMMEDIATE');cur=c.execute('INSERT INTO equipment(identifier,type,site,line,metadata,creator) VALUES(?,?,?,?,?,?)',(data.identifier,data.type,data.site,data.line,json.dumps(data.metadata),request.state.user));item=cur.lastrowid
-   c.executemany('INSERT INTO sensors(equipment_id,name,unit,min_value,max_value,warning_z,critical_z) VALUES(?,?,?,?,?,?,?)',[(item,s.name,s.unit,s.min_value,s.max_value,s.warning_z,s.critical_z) for s in data.sensors]);c.commit()
+   c.executemany('INSERT INTO sensors(equipment_id,name,unit,min_value,max_value,warning_z,critical_z,aliases_json) VALUES(?,?,?,?,?,?,?,?)',[(item,s.name,s.unit,s.min_value,s.max_value,s.warning_z,s.critical_z,json.dumps([a.strip() for a in s.aliases if a.strip()])) for s in data.sensors]);c.commit()
  except sqlite3.IntegrityError:raise HTTPException(409,'Equipment identifier already exists')
  audit(request.state.user,'created','equipment',item);return {'id':item,'identifier':data.identifier}
-def analyze(history,value,sensor):
- if len(history)<5:return None,'normal',f'Baseline forming: {len(history)}/5 prior observations.'
- window=history[-30:];median=statistics.median(window);mad=statistics.median(abs(x-median) for x in window);scale=1.4826*mad
+def analyze(history,value,sensor,timestamp):
+ hour=datetime.fromisoformat(timestamp).hour;window=[x[1] for x in history if datetime.fromisoformat(x[0]).hour==hour][-28:]
+ if len(window)<BASELINE_PERIODS:return None,'normal',f'Seasonal baseline forming: {len(window)}/{BASELINE_PERIODS} prior observations for UTC hour {hour:02d}.'
+ median=statistics.median(window);mad=statistics.median(abs(x-median) for x in window);scale=1.4826*mad
  if scale<1e-9:
   scale=statistics.pstdev(window)
  if scale<1e-9:score=0 if abs(value-median)<1e-9 else 99
  else:score=abs(value-median)/scale
  severity='critical' if score>=sensor['critical_z'] else ('warning' if score>=sensor['warning_z'] else 'normal')
- return round(score,3),severity,f'value={value:g}; rolling median={median:g}; robust scale={scale:g}; score={score:.3f}; thresholds warning={sensor["warning_z"]:g}, critical={sensor["critical_z"]:g}'
+ return round(score,3),severity,f'value={value:g}; seasonal median={median:g}; robust scale={scale:g}; score={score:.3f}; thresholds warning={sensor["warning_z"]:g}, critical={sensor["critical_z"]:g}; UTC hour={hour:02d}'
 @app.post('/api/equipment/{item}/readings/import')
 async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
  require_roles(request,'admin','operator','uploader');raw=await file.read(2_000_001)
@@ -68,10 +79,14 @@ async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
  with connect() as c:
   equipment=c.execute('SELECT * FROM equipment WHERE id=?',(item,)).fetchone()
   if not equipment:raise HTTPException(404,'Equipment not found')
-  sensors={x['name'].casefold():x for x in c.execute('SELECT * FROM sensors WHERE equipment_id=?',(item,))};parsed=[];seen=set()
+  sensor_rows=list(c.execute('SELECT * FROM sensors WHERE equipment_id=?',(item,)));sensors={};
+  for configured in sensor_rows:
+   sensors[configured['name'].strip().casefold()]=configured
+   for alias in json.loads(configured['aliases_json'] or '[]'):sensors[alias.strip().casefold()]=configured
+  parsed=[];seen=set()
   for row in rows:
    sensor=sensors.get((row.get('sensor') or '').strip().casefold())
-   if not sensor:raise HTTPException(422,f'Unknown sensor: {row.get("sensor","")}')
+   if not sensor:raise HTTPException(422,f'Unknown sensor: {row.get("sensor","")}. Use a configured sensor name or alias shown on the equipment detail.')
    if row.get('unit')!=sensor['unit']:raise HTTPException(422,f'Unit mismatch for {sensor["name"]}: expected {sensor["unit"]}')
    try:value=float(row['value'])
    except (TypeError,ValueError):raise HTTPException(422,'Sensor values must be numeric')
@@ -83,9 +98,18 @@ async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
   parsed.sort(key=lambda x:x[0]);c.execute('BEGIN IMMEDIATE');inserted=alerts=0
   try:
    for timestamp,sensor,value in parsed:
-    history=[x[0] for x in c.execute('SELECT value FROM readings WHERE sensor_id=? AND timestamp<? ORDER BY timestamp',(sensor['id'],timestamp))]
-    score,severity,evidence=analyze(history,value,sensor);cur=c.execute('INSERT INTO readings(equipment_id,sensor_id,timestamp,value,score,severity,evidence,detector_version) VALUES(?,?,?,?,?,?,?,?)',(item,sensor['id'],timestamp,value,score,severity,evidence,DETECTOR));inserted+=1
-    if severity!='normal':c.execute('INSERT INTO alerts(reading_id,equipment_id,severity,message) VALUES(?,?,?,?)',(cur.lastrowid,item,severity,f'{sensor["name"]} {severity}: {evidence}'));alerts+=1
+    history=[(x['timestamp'],x['value']) for x in c.execute('SELECT timestamp,value FROM readings WHERE sensor_id=? AND timestamp<? ORDER BY timestamp',(sensor['id'],timestamp))]
+    score,severity,evidence=analyze(history,value,sensor,timestamp);cur=c.execute('INSERT INTO readings(equipment_id,sensor_id,timestamp,value,score,severity,evidence,detector_version) VALUES(?,?,?,?,?,?,?,?)',(item,sensor['id'],timestamp,value,score,severity,evidence,DETECTOR));inserted+=1
+    recent=[x[0] for x in c.execute('SELECT severity FROM readings WHERE sensor_id=? AND timestamp<=? ORDER BY timestamp DESC LIMIT ?',(sensor['id'],timestamp,PERSISTENCE_WINDOW))]
+    persistent=sum(x!='normal' for x in recent)>=PERSISTENCE_REQUIRED
+    if severity!='normal' and persistent:
+     prior=c.execute('''SELECT a.* FROM alerts a JOIN readings r ON r.id=a.reading_id WHERE r.sensor_id=? AND a.status='open' ORDER BY a.id DESC LIMIT 1''',(sensor['id'],)).fetchone();merged=False
+     if prior and prior['event_end']:
+      gap=(datetime.fromisoformat(timestamp)-datetime.fromisoformat(prior['event_end'])).total_seconds()/3600
+      if 0<=gap<=INCIDENT_GAP_HOURS:
+       combined='critical' if 'critical' in (prior['severity'],severity) else 'warning';c.execute('UPDATE alerts SET last_reading_id=?,occurrences=occurrences+1,event_end=?,severity=?,message=?,detector_version=?,evidence=?,updated=? WHERE id=?',(cur.lastrowid,timestamp,combined,f'{sensor["name"]} persistent {combined}: {evidence}',DETECTOR,evidence,datetime.now(timezone.utc).isoformat(),prior['id']));merged=True
+     if not merged:
+      c.execute('''INSERT INTO alerts(reading_id,equipment_id,severity,message,last_reading_id,occurrences,event_start,event_end,detector_version,evidence,updated) VALUES(?,?,?,?,?,1,?,?,?,?,?)''',(cur.lastrowid,item,severity,f'{sensor["name"]} persistent {severity}: {evidence}',cur.lastrowid,timestamp,timestamp,DETECTOR,evidence,datetime.now(timezone.utc).isoformat()));alerts+=1
    c.commit()
   except sqlite3.IntegrityError:c.rollback();raise HTTPException(409,'A sensor reading with this timestamp already exists')
  audit(request.state.user,f'imported {inserted} readings','equipment',item);return {'inserted':inserted,'alerts_created':alerts,'detector_version':DETECTOR}
@@ -102,7 +126,7 @@ def equipment_detail(item:int):
  return {'equipment':dict(equipment),'sensors':sensors,'readings':readings}
 @app.get('/api/alerts')
 def alerts():
- with connect() as c:return [dict(x) for x in c.execute('''SELECT a.*,e.identifier FROM alerts a JOIN equipment e ON e.id=a.equipment_id ORDER BY a.id DESC''')]
+ with connect() as c:return [dict(x) for x in c.execute('''SELECT a.*,e.identifier,s.name sensor FROM alerts a JOIN equipment e ON e.id=a.equipment_id JOIN readings r ON r.id=a.reading_id JOIN sensors s ON s.id=r.sensor_id ORDER BY a.id DESC''')]
 @app.post('/api/alerts/{item}/acknowledge')
 def acknowledge(item:int,request:Request):
  require_roles(request,'admin','reviewer')
