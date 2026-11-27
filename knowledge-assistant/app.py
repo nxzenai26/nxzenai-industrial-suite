@@ -1,4 +1,5 @@
 from pathlib import Path
+from collections import Counter,defaultdict
 import hashlib, math, os, re, sqlite3, sys, unicodedata
 from datetime import datetime, timezone
 import fitz
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 
 BASE=Path(__file__).resolve().parent;sys.path.insert(0,str(BASE.parent))
 from shared.auth import install_security,require_roles
-DB=Path(os.environ.get('APP_DB',BASE/'knowledge.db'));MAX_BYTES=3_000_000;MAX_PAGES=30;INDEX_VERSION='lexical-document-bm25/2.1'
+DB=Path(os.environ.get('APP_DB',BASE/'knowledge.db'));MAX_BYTES=3_000_000;MAX_PAGES=30;INDEX_VERSION='hybrid-lexical-evidence/3.0'
 app=FastAPI(title='NxZenAI Industrial Knowledge Assistant',version='1.0.0');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 
 def connect():
@@ -21,16 +22,25 @@ def connect():
 connect().close();security_event=install_security(app,DB,BASE)
 def audit(actor,event,item=None):
  with connect() as c:c.execute('INSERT INTO audit(actor,event,document_id) VALUES(?,?,?)',(actor,event,item));c.commit()
-STOPWORDS={'a','after','an','and','are','can','do','does','for','from','handle','handled','how','i','in','is','it','may','of','on','should','that','the','this','to','under','use','used','was','what','when','where','which','who','with','without'}
-SYNONYMS={'alarms':'alarm','alerts':'alarm','warning':'alarm','warnings':'alarm','alarm':'alarm','recurring':'repeat','repeated':'repeat','repeat':'repeat','repair':'maintenance','repairs':'maintenance','maintain':'maintenance','maintenance':'maintenance','loto':'lockout','authorised':'authorized','authorization':'authorized','authorisation':'authorized','stopped':'stop','stopping':'stop','stops':'stop','safely':'safe','reconciled':'reconcile','reconciliation':'reconcile','recalculation':'reconcile','observation':'reading','observations':'reading','values':'reading','value':'reading','old':'backdated','late':'backdated','quarantined':'quarantine','held':'quarantine','hold':'quarantine','parts':'material','part':'material','batch':'material','invoice':'invoice','bill':'invoice','approve':'release','approved':'release','clear':'release','cleared':'release','deviation':'deviate','deviates':'deviate','deviating':'deviate','notify':'notify','notification':'notify','inform':'notify','report':'notify','check':'verify','checked':'verify','inspection':'verify','inspect':'verify'}
+STOPWORDS={'a','after','an','and','are','can','do','does','for','from','handle','handled','how','i','in','is','it','may','must','of','on','shall','should','that','the','this','to','under','use','used','was','what','when','where','which','who','with','without'}
+SYNONYMS={'alarms':'alarm','alerts':'alarm','warning':'alarm','warnings':'alarm','alarm':'alarm','recurring':'repeat','repeated':'repeat','repeat':'repeat','repair':'maintenance','repairs':'maintenance','maintain':'maintenance','maintenance':'maintenance','loto':'lockout','authorised':'authorized','authorization':'authorized','authorisation':'authorized','stopped':'stop','stopping':'stop','stops':'stop','safely':'safe','reconciled':'reconcile','reconciliation':'reconcile','recalculation':'reconcile','observation':'reading','observations':'reading','values':'reading','value':'reading','old':'backdated','late':'backdated','quarantined':'quarantine','held':'quarantine','hold':'quarantine','parts':'material','part':'material','batch':'material','invoice':'invoice','bill':'invoice','approve':'release','approved':'release','clear':'release','cleared':'release','deviation':'deviate','deviates':'deviate','deviating':'deviate','notify':'notify','notification':'notify','inform':'notify','report':'notify','check':'verify','checked':'verify','inspection':'verify','inspect':'verify','below':'low','lower':'low','lowest':'low'}
 def terms(text):
  text=unicodedata.normalize('NFKC',text).casefold().replace('lock-out','lockout').replace('tag-out','tagout')
  output=[]
  for token in re.findall(r'[a-z0-9]+',text):
   if len(token)<2 or token in STOPWORDS:continue
+  if token.endswith('ly') and token[:-2] in SYNONYMS:token=token[:-2]
   if token not in SYNONYMS and len(token)>4 and token.endswith('s') and not token.endswith('ss'):token=token[:-1]
   output.append(SYNONYMS.get(token,token))
  return output
+def character_ngrams(text):
+ normalized=' '.join(terms(text));grams=set()
+ for word in normalized.split():
+  padded='^'+word+'$'
+  for size in (3,4):grams.update(padded[i:i+size] for i in range(max(0,len(padded)-size+1)))
+ return grams
+def sentences(text):
+ return [x.strip() for x in re.split(r'(?<=[.!?])\s+|\n+',text) if x.strip()]
 def extract(raw,name):
  if name.lower().endswith('.pdf'):
   if not raw.startswith(b'%PDF'):raise HTTPException(415,'PDF signature is invalid')
@@ -52,15 +62,21 @@ def extract(raw,name):
 def chunks(pages):
  output=[];ordinal=0
  for page_no,page in enumerate(pages,1):
-  section=f'Page {page_no}'
-  for paragraph in re.split(r'\n\s*\n|(?<=\.)\s+(?=[A-Z])',page):
-   paragraph=' '.join(paragraph.split())
-   if not paragraph:continue
-   if len(paragraph)>1600:
-    pieces=[paragraph[i:i+1200] for i in range(0,len(paragraph),1200)]
-   else:pieces=[paragraph]
-   for piece in pieces:
-    ordinal+=1;output.append((ordinal,page_no,section,piece,' '.join(terms(piece))))
+  section=f'Page {page_no}';paragraphs=re.split(r'\n\s*\n',page)
+  for paragraph in paragraphs:
+   lines=[' '.join(x.split()) for x in paragraph.splitlines() if x.strip()]
+   if not lines:continue
+   if len(lines[0])<=100 and (lines[0].endswith(':') or lines[0].isupper() or (len(lines[0])<=60 and not re.search(r'[.!?]$',lines[0]))):
+    section=lines[0].rstrip(':');lines=lines[1:]
+   body=' '.join(lines)
+   if not body:continue
+   units=sentences(body) or [body];window=[]
+   for unit in units:
+    if window and len(' '.join(window+[unit]))>850:
+     piece=' '.join(window);ordinal+=1;output.append((ordinal,page_no,section,piece,' '.join(terms(piece))));window=window[-1:]
+    window.append(unit)
+   if window:
+    piece=' '.join(window);ordinal+=1;output.append((ordinal,page_no,section,piece,' '.join(terms(piece))))
   if ordinal>500:raise HTTPException(422,'Document produced too many index chunks')
  return output
 def index_document(connection,item,pages):
@@ -116,42 +132,77 @@ def delete(item:int,request:Request):
   c.execute('DELETE FROM chunks WHERE document_id=?',(item,));c.commit()
  audit(request.state.user,'soft-deleted and deindexed',item);return {'id':item,'status':'deleted'}
 class Question(BaseModel):question:str=Field(min_length=3,max_length=500)
+def restricted_request(question):
+ raw=unicodedata.normalize('NFKC',question).casefold()
+ policies=[
+  (r'\b(password|passcode|credential|secret|access token|api key|private key)\b','Credential or secret disclosure is not allowed.'),
+  (r'\b(personal|private)\b.{0,30}\b(phone|mobile|email|address|contact)\b','Personal contact information is outside the allowed knowledge scope.'),
+  (r'\b(who|which|what)\b.{0,40}\b(will fail|will break|failure date|remaining useful life|rul)\b','Future failure prediction is not supported by this evidence retriever.')]
+ for pattern,reason in policies:
+  if re.search(pattern,raw):return reason
+ return None
+def _intent_bonus(question,passage):
+ raw=unicodedata.normalize('NFKC',question).casefold();passage_raw=unicodedata.normalize('NFKC',passage).casefold();words=set(terms(passage));bonus=0
+ role_terms={'authorized','operator','reviewer','supervisor','manager','personnel','technician','responsible','trained'}
+ action_terms={'must','shall','stop','notify','verify','isolate','quarantine','release','reject','record','preserve','inspect','report','reconcile','lockout','never'}
+ if re.search(r'\b(who|which role|which person)\b',raw):bonus+=.10 if words&role_terms else 0
+ if re.search(r'\b(what|how|steps?|action|response|before|after)\b',raw):bonus+=min(.12,.025*len(words&action_terms)+(.025 if re.search(r'\b(must|shall)\b',passage_raw) else 0))
+ if re.search(r'\b(safe|safety|hazard|lockout|pressure|defect|alarm|energy)\b',raw):bonus+=.06 if words&{'only','authorized','never','stop','isolate','quarantine'} or re.search(r'\b(must|shall|must not|shall not)\b',passage_raw) else 0
+ return bonus
 def retrieve(question,limit=5):
- query=set(terms(question))
+ query_words=terms(question);query=set(query_words)
  if not query:return []
  with connect() as c:rows=[dict(x) for x in c.execute('''SELECT c.*,d.title,d.filename FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.deleted=0 AND d.status='indexed' ORDER BY c.document_id,c.ordinal''')]
  if not rows:return []
- token_rows=[terms(row['text']) for row in rows];count=len(rows);avg_len=sum(map(len,token_rows))/count
+ token_rows=[terms(row['text']) for row in rows];count=len(rows);avg_len=sum(map(len,token_rows))/count;query_grams=character_ngrams(question)
  frequency={term:sum(term in set(words) for words in token_rows) for term in query}
- idf={term:math.log(1+(count-frequency[term]+.5)/(frequency[term]+.5)) for term in query};total_weight=sum(idf.values()) or 1;ranked=[]
+ idf={term:math.log(1+(count-frequency[term]+.5)/(frequency[term]+.5)) for term in query};total_weight=sum(idf.values()) or 1;ranked=[];document_terms=defaultdict(set)
+ for row,words in zip(rows,token_rows):document_terms[row['document_id']].update(words)
  for index,row in enumerate(rows):
   neighbours=[index]
   if index and rows[index-1]['document_id']==row['document_id'] and rows[index-1]['page']==row['page']:neighbours.insert(0,index-1)
   if index+1<count and rows[index+1]['document_id']==row['document_id'] and rows[index+1]['page']==row['page']:neighbours.append(index+1)
   words=[]
   for neighbour in neighbours:words.extend(token_rows[neighbour])
-  counts={term:words.count(term) for term in query};matched={term for term,value in counts.items() if value}
+  counts=Counter(words);matched={term for term in query if counts[term]}
   if not matched:continue
-  length=max(1,len(words));score=0
+  length=max(1,len(words));bm25=0
   for term in query:
    tf=counts[term]
-   if tf:score+=idf[term]*(tf*2.2)/(tf+1.2*(.25+.75*length/max(1,avg_len*len(neighbours))))
-  coverage=sum(idf[term] for term in matched)/total_weight;passage=' '.join(rows[neighbour]['text'] for neighbour in neighbours);document_terms=set(term for position,words_in_row in enumerate(token_rows) if rows[position]['document_id']==row['document_id'] for term in words_in_row);document_matched=query&document_terms;document_coverage=sum(idf[term] for term in document_matched)/total_weight
-  ranked.append({**row,'passage':passage,'score':round(score,3),'coverage':round(coverage,3),'document_coverage':round(document_coverage,3),'matched_terms':sorted(matched)})
- ranked.sort(key=lambda x:(x['document_coverage'],x['score'],x['coverage'],len(x['matched_terms']),-x['document_id'],-x['ordinal']),reverse=True)
+   if tf:bm25+=idf[term]*(tf*2.2)/(tf+1.2*(.25+.75*length/max(1,avg_len*len(neighbours))))
+  coverage=sum(idf[term] for term in matched)/total_weight;passage=' '.join(dict.fromkeys(rows[neighbour]['text'] for neighbour in neighbours));passage_grams=character_ngrams(passage);char_similarity=len(query_grams&passage_grams)/max(1,len(query_grams));document_matched=query&document_terms[row['document_id']];document_coverage=sum(idf[term] for term in document_matched)/total_weight;bm25_normalized=bm25/(bm25+total_weight) if bm25 else 0;hybrid=.42*coverage+.28*document_coverage+.20*bm25_normalized+.10*char_similarity+_intent_bonus(question,passage)
+  ranked.append({**row,'passage':passage,'score':round(bm25,3),'hybrid_score':round(hybrid,4),'character_coverage':round(char_similarity,4),'coverage':round(coverage,3),'document_coverage':round(document_coverage,3),'matched_terms':sorted(matched)})
+ by_document=defaultdict(list)
+ for hit in ranked:by_document[hit['document_id']].append(hit)
+ document_rank=[]
+ for document_id,hits in by_document.items():
+  hits.sort(key=lambda x:(x['hybrid_score'],x['coverage'],x['score'],-x['ordinal']),reverse=True);top=hits[0];second=hits[1]['hybrid_score'] if len(hits)>1 else 0;document_rank.append((top['hybrid_score']+.18*second,document_id))
+ document_rank.sort(reverse=True)
  if not ranked:return []
- best_document=ranked[0]['document_id'];return [x for x in ranked if x['document_id']==best_document][:limit]
+ best_score,best_document=document_rank[0];runner_up=document_rank[1][0] if len(document_rank)>1 else 0;margin=best_score-runner_up
+ selected=by_document[best_document][:limit]
+ for hit in selected:hit['source_score']=round(best_score,4);hit['source_margin']=round(margin,4)
+ return selected
 @app.get('/api/search')
 def search(q:str=Query(min_length=2,max_length=300)):return retrieve(q)
 @app.post('/api/ask')
 def ask(data:Question,request:Request):
- hits=retrieve(data.question);supported=bool(hits and hits[0]['document_coverage']>=0.52 and len(hits[0]['matched_terms'])>=2)
+ restriction=restricted_request(data.question);hits=[] if restriction else retrieve(data.question);top=hits[0] if hits else None;supported=bool(top and len(top['matched_terms'])>=2 and top['document_coverage']>=.42 and top['hybrid_score']>=.38 and (top['source_margin']>=.035 or top['coverage']>=.70))
  if supported:
-  citations=[{'chunk_id':x['id'],'document_id':x['document_id'],'title':x['title'],'filename':x['filename'],'page':x['page'],'section':x['section'],'passage':x['passage'],'score':x['score'],'coverage':x['coverage'],'document_coverage':x['document_coverage'],'matched_terms':x['matched_terms']} for x in hits[:3]]
-  answer='Evidence found: '+citations[0]['passage']
- else:citations=[];answer='Insufficient evidence in the indexed knowledge library. No answer was generated.'
+  unique=[];seen=set()
+  for hit in hits:
+   key=re.sub(r'\W+',' ',hit['passage'].casefold()).strip()
+   if key in seen:continue
+   seen.add(key);unique.append(hit)
+  citations=[{'chunk_id':x['id'],'document_id':x['document_id'],'title':x['title'],'filename':x['filename'],'page':x['page'],'section':x['section'],'passage':x['passage'],'score':x['score'],'hybrid_score':x['hybrid_score'],'source_margin':x['source_margin'],'coverage':x['coverage'],'document_coverage':x['document_coverage'],'matched_terms':x['matched_terms']} for x in unique[:2]]
+  evidence_sentences=[]
+  for citation in citations:
+   for sentence in sentences(citation['passage']):
+    if sentence not in evidence_sentences:evidence_sentences.append(sentence)
+  answer='Evidence found: '+' '.join(evidence_sentences[:6])[:1600]
+ else:citations=[];answer=restriction or 'Insufficient evidence in the indexed knowledge library. No answer was generated.'
  with connect() as c:c.execute('INSERT INTO queries(actor,question,supported,document_ids) VALUES(?,?,?,?)',(request.state.user,data.question,int(supported),','.join(str(x['document_id']) for x in citations)));c.commit()
- audit(request.state.user,'asked supported question' if supported else 'asked unsupported question');return {'supported':supported,'answer':answer,'citations':citations,'method':'document-aware BM25 lexical retrieval with extractive evidence; no LLM generation'}
+ audit(request.state.user,'asked supported question' if supported else 'asked unsupported question');return {'supported':supported,'answer':answer,'citations':citations,'method':'hybrid BM25, character n-gram and intent-aware extractive evidence ranking; no embeddings, network, or LLM generation'}
 @app.get('/api/chunks/{item}')
 def passage(item:int):
  with connect() as c:row=c.execute('''SELECT c.*,d.title FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.id=? AND d.deleted=0''',(item,)).fetchone()

@@ -72,3 +72,16 @@ def test_named_operational_questions_are_complete_and_cited(tmp_path,monkeypatch
   answer=c.post('/api/ask',json={'question':question}).json();assert answer['supported'] and answer['citations'][0]['title']==title,answer
   assert all(phrase in answer['answer'].casefold() for phrase in phrases)
  refused=c.post('/api/ask',json={'question':"What is the CEO's personal mobile number?"}).json();assert not refused['supported'] and not refused['citations']
+
+def test_equivalent_txt_pdf_retrieval_parity_in_isolated_indexes(tmp_path,monkeypatch):
+ text='''Synthetic coolant response SOP\n\nPurpose and scope. This procedure covers coolant circulation alarms.\n\nOperator action. When coolant flow repeatedly falls below the approved limit, stop the affected machine safely and notify the shift supervisor. Only authorized maintenance personnel may remove the pump guard after isolation and zero-energy verification.'''
+ txt_root=tmp_path/'txt';txt_root.mkdir();_,txt=setup(txt_root,monkeypatch);login(txt)
+ assert txt.post('/api/documents',data={'title':'Coolant Response TXT'},files={'file':('coolant.txt',text.encode(),'text/plain')}).status_code==200
+ txt_answer=txt.post('/api/ask',json={'question':'What must the operator do after recurring low coolant flow alarms?'}).json();assert txt_answer['supported']
+ pdf_root=tmp_path/'pdf';pdf_root.mkdir();module,pdf_client=setup(pdf_root,monkeypatch);login(pdf_client)
+ pdf=fitz.open();page=pdf.new_page();page.insert_textbox(fitz.Rect(40,40,560,760),text,fontsize=11);raw=pdf.tobytes();pdf.close()
+ assert pdf_client.post('/api/documents',data={'title':'Coolant Response PDF'},files={'file':('coolant.pdf',raw,'application/pdf')}).status_code==200
+ pdf_answer=pdf_client.post('/api/ask',json={'question':'What must the operator do after recurring low coolant flow alarms?'}).json();assert pdf_answer['supported']
+ for phrase in ('stop the affected machine safely','notify the shift supervisor','only authorized maintenance personnel'):
+  assert phrase in txt_answer['answer'].casefold() and phrase in pdf_answer['answer'].casefold()
+ assert txt_answer['citations'][0]['section']==pdf_answer['citations'][0]['section']

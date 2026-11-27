@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "documents": [
+    {
+      "document_id": "SOP-CNC-017",
+      "title": "CNC Vertical Mill Setup and Recovery",
+      "revision": "C",
+      "passages": [
+        {"passage_id": "CNC-01", "text": "Before loading a new program, verify the work order, material grade, drawing revision, fixture number, and tool list. Record the program checksum in the setup log."},
+        {"passage_id": "CNC-02", "text": "Set the work offset by touching the qualified probe to the designated datum surfaces. Run the first cycle in single-block mode at 25 percent rapid override with the operator at the controls."},
+        {"passage_id": "CNC-03", "text": "After an unexpected spindle stop, press emergency stop, isolate electrical power using the approved lockout/tagout procedure, and wait for all motion to cease. Only authorized maintenance may enter the guarded envelope. Never reach through an interlock."},
+        {"passage_id": "CNC-04", "text": "Inspect the first article for every ballooned characteristic shown on the inspection plan. Production may begin only after Quality signs the first-article record."},
+        {"passage_id": "CNC-05", "text": "If tool wear compensation would exceed 0.20 mm from the qualified value, stop the machine, quarantine parts made since the last conforming check, and notify the cell lead."}
+      ]
+    },
+    {
+      "document_id": "SOP-COAT-204",
+      "title": "Powder Coating Line Operation",
+      "revision": "F",
+      "passages": [
+        {"passage_id": "COAT-01", "text": "Confirm the booth recipe matches the traveler. Record powder lot, color code, reclaim percentage, and booth humidity before spraying."},
+        {"passage_id": "COAT-02", "text": "Clean steel parts shall receive a film thickness of 70 to 90 micrometres unless the drawing states otherwise. Measure three locations after cure and record the minimum and maximum."},
+        {"passage_id": "COAT-03", "text": "The standard cure is 190 degrees Celsius part-metal temperature for 12 minutes. Oven air temperature alone is not acceptable evidence; use the calibrated data logger on the first rack of each campaign."},
+        {"passage_id": "COAT-04", "text": "For a powder spill, stop application, eliminate ignition sources, and use the grounded conductive vacuum assigned to the booth. Do not sweep with a dry broom or use compressed air. Wear eye protection and the specified particulate respirator."},
+        {"passage_id": "COAT-05", "text": "A color change requires emptying feed hoppers, cleaning hoses and guns, confirming booth recovery, and spraying a test panel. Quality must approve the test panel before customer parts are coated."}
+      ]
+    },
+    {
+      "document_id": "SOP-ASSY-088",
+      "title": "Servo Gearbox Final Assembly",
+      "revision": "B",
+      "passages": [
+        {"passage_id": "ASSY-01", "text": "Verify all mating parts have released status and matching configuration codes. Scan the housing, gearset, and motor serial numbers into the electronic traveler before assembly."},
+        {"passage_id": "ASSY-02", "text": "Apply threadlocker TL-243 as one continuous 360-degree bead on cleaned M8 output-flange bolts. Tighten in a star pattern to 24 newton-metres, then apply a witness mark."},
+        {"passage_id": "ASSY-03", "text": "Fill with 180 plus or minus 5 millilitres of lubricant L-46. Rotate the input shaft five complete turns by hand, wait two minutes, and recheck the sight glass at the midpoint."},
+        {"passage_id": "ASSY-04", "text": "During powered run-in, install the coupling guard and close the acoustic enclosure before enabling motion. If vibration exceeds 4.5 millimetres per second RMS, stop the test and notify Manufacturing Engineering. Do not defeat the guard switch."},
+        {"passage_id": "ASSY-05", "text": "Leak test at 35 kilopascals gauge for 60 seconds. The pressure loss shall not exceed 2 kilopascals; failed units are tagged and moved to the nonconforming area."}
+      ]
+    },
+    {
+      "document_id": "SOP-CHEM-311",
+      "title": "Alkaline Parts Washer Control",
+      "revision": "D",
+      "passages": [
+        {"passage_id": "CHEM-01", "text": "At shift start, measure bath concentration by titration and record temperature, concentration, and operator initials. The operating window is 6.0 to 8.0 percent concentration at 55 to 65 degrees Celsius."},
+        {"passage_id": "CHEM-02", "text": "When concentration is below range, calculate addition from the posted tank-volume chart. Add concentrate slowly through the dosing port while circulation is running, then mix for 15 minutes and retest before processing parts."},
+        {"passage_id": "CHEM-03", "text": "To sample the bath, wear chemical splash goggles, face shield, chemical-resistant gloves, and apron. Keep the sample bottle below chest height and use the fixed sampling valve; never dip a container into the tank."},
+        {"passage_id": "CHEM-04", "text": "For skin contact, use the emergency shower immediately and rinse continuously for at least 15 minutes. Remove contaminated clothing while rinsing, call the site emergency number, and obtain medical evaluation. Do not apply neutralizing chemicals to skin."},
+        {"passage_id": "CHEM-05", "text": "Parts leaving the final rinse must show conductivity below 80 microsiemens per centimetre. If the limit is exceeded, hold affected parts, replace or correct the rinse water, and repeat the rinse."}
+      ]
+    },
+    {
+      "document_id": "SOP-WHSE-142",
+      "title": "Receiving, Storage, and Material Release",
+      "revision": "E",
+      "passages": [
+        {"passage_id": "WHSE-01", "text": "Receiving shall compare supplier, purchase order, part number, quantity, and visible package condition. Photograph damage and place discrepant material in the marked hold zone."},
+        {"passage_id": "WHSE-02", "text": "Shelf-life material shall be labeled with lot number, manufacture date, expiry date, and storage condition. Issue stock by first-expire-first-out, not by receipt date alone."},
+        {"passage_id": "WHSE-03", "text": "Before operating the reach truck, complete the daily inspection of forks, mast, chains, tires, horn, lights, brakes, and restraint. Remove the truck from service and tag it if any safety item fails."},
+        {"passage_id": "WHSE-04", "text": "When handling a suspended or unstable load, establish an exclusion zone and use a trained spotter. No person may stand or pass beneath a raised load, and hands must remain clear of pinch points."},
+        {"passage_id": "WHSE-05", "text": "Material may be released from quarantine only when the disposition record identifies the lot, quantity, decision, approver, and date. Verbal approval is not sufficient."}
+      ]
+    }
+  ]
+}
