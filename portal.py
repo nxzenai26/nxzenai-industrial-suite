@@ -1,12 +1,11 @@
 """NxZenAI single-origin identity gateway for the six-product client pilot."""
-import hashlib, html, json, os, secrets, sqlite3, time
+import hashlib, html, os, secrets, sqlite3, time
 from contextlib import asynccontextmanager
-from urllib.parse import quote
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
-from platform_security import GoogleOIDC, LEGACY_ROLE, PRODUCTS, PlatformStore, permissions_for
+from platform_security import LEGACY_ROLE, PRODUCTS, PlatformStore, permissions_for
 from shared.gateway_identity import HEADER, issue
 
 PRODUCT_CONFIG={
@@ -24,7 +23,7 @@ def _session(req):return _store(req).session(req.cookies.get(COOKIE,""))
 def _principal(s):return {"sub":s["external_sub"],"email":s["email"],"org":s["organization_id"],"role":s["role"],"legacy_role":LEGACY_ROLE[s["role"]],"permissions":permissions_for(s["role"],s["products"]),"sid":s["token_hash"][:20]}
 def _require(req,roles=None):
  s=_session(req)
- if not s:raise HTTPException(401,"Google sign-in required")
+ if not s:raise HTTPException(401,"Sign-in required")
  if roles and s["role"] not in roles:raise HTTPException(403,"Insufficient platform permission")
  return s
 def _csrf(req,s):
@@ -44,7 +43,7 @@ def _set_session(response,token,csrf):
 async def lifespan(app):
  if app.state.store is None:app.state.store=PlatformStore()
  app.state.http=httpx.AsyncClient(timeout=30,follow_redirects=False);yield;await app.state.http.aclose()
-app=FastAPI(title="NxZenAI Unified Industrial Suite",lifespan=lifespan);app.state.store=None;app.state.oidc=GoogleOIDC()
+app=FastAPI(title="NxZenAI Unified Industrial Suite",lifespan=lifespan);app.state.store=None
 
 @app.middleware("http")
 async def security_headers(req,call_next):
@@ -55,13 +54,13 @@ def shell(title,body,s=None):
  if s:nav+=('<a href="/admin/">Administration</a>' if s["role"] in ("super_admin","organization_admin") else '')+'<button id="logout">Sign out</button>'
  user=f'<span>{html.escape(s["email"])} · {html.escape(s["role"].replace("_"," ").title())}</span>' if s else ''
  return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} · NxZenAI</title><style>
-:root{{--navy:#07172f;--blue:#2764ff;--cyan:#38d9c5;--ink:#17233b;--muted:#65728a;--bg:#f3f6fb}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px Inter,system-ui,sans-serif}}header{{min-height:68px;background:var(--navy);color:#fff;display:flex;align-items:center;gap:28px;padding:10px 28px}}.brand{{font-weight:800;font-size:21px}}.brand i{{color:var(--cyan);font-style:normal}}nav{{display:flex;gap:8px;flex:1;flex-wrap:wrap}}a{{color:inherit}}nav a{{color:#dce7fa;text-decoration:none;padding:8px}}header span{{font-size:13px;color:#b9c8e0}}button,.button{{border:0;border-radius:8px;background:var(--blue);color:#fff;padding:10px 16px;font-weight:700;cursor:pointer;text-decoration:none}}nav button{{background:transparent;border:1px solid #60708b}}main{{max-width:1180px;margin:auto;padding:34px}}.hero{{background:linear-gradient(125deg,var(--navy),#123b71);color:#fff;border-radius:18px;padding:32px}}.eyebrow{{color:var(--cyan);text-transform:uppercase;letter-spacing:.12em;font-size:12px;font-weight:800}}h1{{margin:.4em 0}}.grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:24px}}.card{{background:#fff;border:1px solid #dce3ef;border-radius:14px;padding:22px;box-shadow:0 6px 20px #13264a0d}}.card p,.muted{{color:var(--muted);line-height:1.6}}.status{{color:#087d62;font-weight:800}}:focus-visible{{outline:3px solid #61e6d4;outline-offset:2px}}pre{{white-space:pre-wrap;overflow:auto}}@media(max-width:900px){{.grid{{grid-template-columns:1fr 1fr}}nav{{display:none}}}}@media(max-width:600px){{.grid{{grid-template-columns:1fr}}main{{padding:18px}}header span{{display:none}}}}</style></head><body><header><div class="brand">N<i>x</i>ZenAI</div><nav>{nav}</nav>{user}</header><main>{body}</main><script>const c=document.cookie.match(/(?:^|; )nxzenai_csrf=([^;]+)/);document.getElementById('logout')?.addEventListener('click',async()=>{{await fetch('/auth/logout',{{method:'POST',headers:{{'X-CSRF-Token':decodeURIComponent(c?.[1]||'')}}}});location='/login'}});</script></body></html>'''
+:root{{--navy:#07172f;--blue:#2764ff;--cyan:#38d9c5;--ink:#17233b;--muted:#65728a;--bg:#f3f6fb}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px Inter,system-ui,sans-serif}}header{{min-height:68px;background:var(--navy);color:#fff;display:flex;align-items:center;gap:28px;padding:10px 28px}}.brand{{font-weight:800;font-size:21px}}.brand i{{color:var(--cyan);font-style:normal}}nav{{display:flex;gap:8px;flex:1;flex-wrap:wrap}}a{{color:inherit}}nav a{{color:#dce7fa;text-decoration:none;padding:8px}}header span{{font-size:13px;color:#b9c8e0}}button,.button{{border:0;border-radius:8px;background:var(--blue);color:#fff;padding:10px 16px;font-weight:700;cursor:pointer;text-decoration:none}}nav button{{background:transparent;border:1px solid #60708b}}main{{max-width:1180px;margin:auto;padding:34px}}.hero{{background:linear-gradient(125deg,var(--navy),#123b71);color:#fff;border-radius:18px;padding:32px}}.eyebrow{{color:var(--cyan);text-transform:uppercase;letter-spacing:.12em;font-size:12px;font-weight:800}}h1{{margin:.4em 0}}.grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:24px}}.card{{background:#fff;border:1px solid #dce3ef;border-radius:14px;padding:22px;box-shadow:0 6px 20px #13264a0d}}.card p,.muted{{color:var(--muted);line-height:1.6}}.status{{color:#087d62;font-weight:800}}label{{display:block;margin:14px 0 6px;font-weight:700}}input,select{{width:100%;padding:11px;border:1px solid #b8c3d4;border-radius:8px;margin-bottom:6px}}form button{{margin-top:12px}}[role=alert]{{color:#a32323;min-height:1.4em}}:focus-visible{{outline:3px solid #61e6d4;outline-offset:2px}}pre{{white-space:pre-wrap;overflow:auto}}@media(max-width:900px){{.grid{{grid-template-columns:1fr 1fr}}nav{{display:none}}}}@media(max-width:600px){{.grid{{grid-template-columns:1fr}}main{{padding:18px}}header span{{display:none}}}}</style></head><body><header><div class="brand">N<i>x</i>ZenAI</div><nav>{nav}</nav>{user}</header><main>{body}</main><script>const c=document.cookie.match(/(?:^|; )nxzenai_csrf=([^;]+)/);document.getElementById('logout')?.addEventListener('click',async()=>{{await fetch('/auth/logout',{{method:'POST',headers:{{'X-CSRF-Token':decodeURIComponent(c?.[1]||'')}}}});location='/login'}});</script></body></html>'''
 
 @app.get("/health")
 def health():return {"status":"healthy","service":"nxzenai-gateway","active_products":6,"knowledge_assistant":"disabled"}
 @app.get("/api/products")
 def products(req:Request):
- s=_require(req);return {"products":[{"id":p,"name":PRODUCT_CONFIG[p][0],"url":f"/{p}/"} for p in s["products"]],"authentication":"Central verified Google identity"}
+ s=_require(req);return {"products":[{"id":p,"name":PRODUCT_CONFIG[p][0],"url":f"/{p}/"} for p in s["products"]],"authentication":"Central local email and password"}
 @app.get("/",response_class=HTMLResponse)
 async def dashboard(req:Request):
  s=_session(req)
@@ -74,52 +73,44 @@ async def dashboard(req:Request):
   cards.append(f'<article class="card"><div class="eyebrow">{p}</div><h2>{html.escape(name)}</h2><p>{html.escape(description)}</p><p class="status">{"Available" if available else "Temporarily unavailable"}</p><a class="button" href="/{p}/">Open module</a></article>')
  return shell("Industrial Suite",'<section class="hero"><div class="eyebrow">Applied AI for industrial operations</div><h1>One secure workspace. Six operational products.</h1><p>Client-demo environment · synthetic data is identified within each module · not an enterprise-production claim.</p></section><section class="grid">'+''.join(cards)+'</section>',s)
 @app.get("/login",response_class=HTMLResponse)
-def login(req:Request,error:str=""):
+def login(req:Request):
  if _session(req):return RedirectResponse("/",303)
- message=f'<p role="alert">{html.escape(error)}</p>' if error else ''
- action='<a class="button" href="/auth/google?flow=login">Continue with Google</a>' if req.app.state.oidc.configured else '<p><b>Google OAuth configuration is required.</b></p><p class="muted">See release-docs/GOOGLE_OAUTH_SETUP.md.</p>'
- return shell("Sign in",f'<section class="card" style="max-width:520px;margin:8vh auto"><div class="eyebrow">Secure access</div><h1>Sign in to NxZenAI</h1>{message}<p>Use a verified, provisioned Google account.</p>{action}<p><a href="/register">Have an invitation? Register</a></p></section>')
+ return shell("Sign in",'''<section class="card" style="max-width:520px;margin:8vh auto"><div class="eyebrow">Secure local access</div><h1>Sign in to NxZenAI</h1><p>Use the email and password registered for your organization.</p><form id="loginForm"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required minlength="14"><p id="error" role="alert"></p><button>Sign in</button></form><p><a href="/register">Have an invitation? Register</a></p></section><script>loginForm.onsubmit=async e=>{e.preventDefault();error.textContent='';const f=new FormData(e.target),r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.get('email'),password:f.get('password')})});if(r.ok)location='/';else{const d=await r.json();error.textContent=d.detail||'Sign-in failed'}}</script>''')
 @app.get("/register",response_class=HTMLResponse)
 def register(req:Request,invite:str=""):
- action=f'<a class="button" href="/auth/google?flow=register&amp;invite={quote(invite)}">Continue with Google</a>' if req.app.state.oidc.configured else '<p>Google OAuth configuration is pending.</p>'
- return shell("Register",f'<section class="card" style="max-width:560px;margin:auto"><div class="eyebrow">Invitation required</div><h1>Register your verified Google identity</h1><p>Access is granted only when your verified email matches an active invitation.</p>{action}</section>')
-@app.get("/auth/google")
-def google_start(req:Request,flow:str="login",invite:str=""):
- oidc=req.app.state.oidc
- if not oidc.configured:raise HTTPException(503,"Google OAuth is not configured")
- if flow not in ("login","register","bootstrap"):raise HTTPException(400,"Invalid authentication flow")
- state=secrets.token_urlsafe(32);nonce=secrets.token_urlsafe(24);verifier=secrets.token_urlsafe(48);now=int(time.time())
- with _store(req).connect() as c:c.execute("INSERT INTO oauth_transactions VALUES(?,?,?,?,?,?)",(hashlib.sha256(state.encode()).hexdigest(),nonce,verifier,flow,invite or None,now+600))
- return RedirectResponse(oidc.authorization_url(state,nonce,verifier),303)
-@app.get("/auth/callback")
-async def callback(req:Request,state:str="",code:str="",error:str=""):
- if error:return RedirectResponse("/login?error="+quote("Google sign-in was not completed"),303)
- with _store(req).connect() as c:
-  c.execute("BEGIN IMMEDIATE");tx=c.execute("SELECT * FROM oauth_transactions WHERE state_hash=? AND expires>?",(hashlib.sha256(state.encode()).hexdigest(),int(time.time()))).fetchone()
-  if not tx:raise HTTPException(400,"Invalid or expired OAuth state")
-  c.execute("DELETE FROM oauth_transactions WHERE state_hash=?",(tx["state_hash"],));c.commit()
- try:
-  tokens=await req.app.state.oidc.exchange(code,tx["verifier"]);identity=await req.app.state.oidc.verify_id_token(tokens.get("id_token",""),tx["nonce"]);user=_store(req).user_by_sub(identity["sub"])
-  if user and user["email"]!=identity["email"].casefold():raise PermissionError("Verified email no longer matches the provisioned account")
-  if tx["flow"]=="register":user=_store(req).register_invited(identity,tx["invite_token"] or "")
-  if tx["flow"]=="bootstrap":
-   pending=secrets.token_urlsafe(32)
-   with _store(req).connect() as c:c.execute("INSERT INTO bootstrap_pending VALUES(?,?,?)",(hashlib.sha256(pending.encode()).hexdigest(),json.dumps({"sub":identity["sub"],"email":identity["email"],"email_verified":identity["email_verified"]}),int(time.time())+300))
-   return HTMLResponse(shell("Bootstrap Super Administrator",f'<section class="card" style="max-width:560px;margin:auto"><h1>Complete restricted bootstrap</h1><p>The Google identity is verified. Enter the server-side one-time bootstrap secret.</p><form method="post" action="/auth/bootstrap"><input type="hidden" name="pending" value="{pending}"><label for="secret">Bootstrap secret</label><input id="secret" name="secret" type="password" required minlength="24" autocomplete="off"><p><button>Provision Super Administrator</button></p></form></section>'))
-  if not user:raise PermissionError("This verified Google account has not been invited or provisioned")
-  token,csrf=_store(req).create_session(user["id"]);_store(req).audit(user["email"],"session.created",user["organization_id"]);response=RedirectResponse("/",303);_set_session(response,token,csrf);return response
- except (httpx.HTTPError,PermissionError,KeyError) as exc:return RedirectResponse("/login?error="+quote(str(exc)[:180]),303)
-@app.post("/auth/bootstrap")
-async def bootstrap(req:Request):
- form=await req.form();pending=str(form.get("pending", ""));secret=str(form.get("secret", ""))
- with _store(req).connect() as c:
-  c.execute("BEGIN IMMEDIATE");row=c.execute("SELECT * FROM bootstrap_pending WHERE token_hash=? AND expires>?",(hashlib.sha256(pending.encode()).hexdigest(),int(time.time()))).fetchone()
-  if not row:raise HTTPException(400,"Bootstrap verification has expired")
-  c.execute("DELETE FROM bootstrap_pending WHERE token_hash=?",(row["token_hash"],));c.commit()
- identity=json.loads(row["identity_json"])
- try:user=_store(req).bootstrap_super_admin(identity,secret)
+ token=html.escape(invite,quote=True)
+ return shell("Register",f'''<section class="card" style="max-width:560px;margin:auto"><div class="eyebrow">Invitation required</div><h1>Create your local account</h1><p>Your email must match an unexpired, single-use invitation issued by an administrator.</p><form id="registerForm"><input type="hidden" name="invite" value="{token}"><label for="email">Invited email</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">New password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="14" required><label for="confirm">Confirm password</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="14" required><p class="muted">At least 14 characters with uppercase, lowercase and a number.</p><p id="error" role="alert"></p><button>Complete registration</button></form></section><script>registerForm.onsubmit=async e=>{{e.preventDefault();error.textContent='';const f=new FormData(e.target);if(f.get('password')!==f.get('confirm')){{error.textContent='Passwords do not match';return}}const r=await fetch('/api/auth/register',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{email:f.get('email'),password:f.get('password'),invite_token:f.get('invite')}})}});if(r.ok)location='/';else{{const d=await r.json();error.textContent=d.detail||'Registration failed'}}}}</script>''')
+@app.get("/bootstrap",response_class=HTMLResponse)
+def bootstrap_page(req:Request):
+ return shell("Bootstrap",'''<section class="card" style="max-width:560px;margin:auto"><div class="eyebrow">One-time provisioning</div><h1>Provision Super Administrator</h1><p>Reserved account: bhargav@nxzenai.com. Both the server-side bootstrap token and a new password are required.</p><form id="bootstrapForm"><label for="secret">Bootstrap token</label><input id="secret" name="secret" type="password" autocomplete="off" required minlength="24"><label for="password">New password</label><input id="password" name="password" type="password" autocomplete="new-password" required minlength="14"><p id="error" role="alert"></p><button>Provision account</button></form></section><script>bootstrapForm.onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),r=await fetch('/api/auth/bootstrap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:f.get('secret'),password:f.get('password')})});if(r.ok)location='/';else{const d=await r.json();error.textContent=d.detail||'Bootstrap failed'}}</script>''')
+class LoginInput(BaseModel):
+ email:str=Field(min_length=3,max_length=254);password:str=Field(min_length=1,max_length=256)
+class RegistrationInput(BaseModel):
+ email:str=Field(min_length=3,max_length=254);password:str=Field(min_length=14,max_length=256);invite_token:str=Field(min_length=20,max_length=256)
+class BootstrapInput(BaseModel):
+ secret:str=Field(min_length=24,max_length=256);password:str=Field(min_length=14,max_length=256)
+@app.post("/api/auth/login")
+def local_login(data:LoginInput,req:Request):
+ try:user=_store(req).authenticate(data.email,data.password,req.client.host if req.client else "local")
+ except ValueError:raise HTTPException(401,"Invalid email or password")
+ except PermissionError:raise HTTPException(401,"Invalid email or password")
+ except RuntimeError as exc:raise HTTPException(429,str(exc))
+ token,csrf=_store(req).create_session(user["id"]);response=JSONResponse({"email":user["email"],"role":user["role"]});_set_session(response,token,csrf);return response
+@app.post("/api/auth/register")
+def local_register(data:RegistrationInput,req:Request):
+ try:user=_store(req).register_invited(data.email,data.password,data.invite_token)
+ except ValueError as exc:raise HTTPException(422,str(exc))
  except PermissionError as exc:raise HTTPException(403,str(exc))
- token,csrf=_store(req).create_session(user["id"]);response=RedirectResponse("/",303);_set_session(response,token,csrf);return response
+ token,csrf=_store(req).create_session(user["id"]);response=JSONResponse({"email":user["email"],"role":user["role"]});_set_session(response,token,csrf);return response
+@app.post("/api/auth/bootstrap")
+def bootstrap(data:BootstrapInput,req:Request):
+ try:user=_store(req).bootstrap_super_admin(data.secret,data.password)
+ except ValueError as exc:raise HTTPException(422,str(exc))
+ except PermissionError as exc:raise HTTPException(403,str(exc))
+ token,csrf=_store(req).create_session(user["id"]);response=JSONResponse({"email":user["email"],"role":user["role"]});_set_session(response,token,csrf);return response
+@app.api_route("/auth/google",methods=["GET","POST"])
+@app.api_route("/auth/callback",methods=["GET","POST"])
+def oauth_retired():return JSONResponse({"detail":"Google OAuth is retired; use local authentication"},status_code=410)
 @app.post("/auth/logout")
 def logout(req:Request):
  s=_require(req);_csrf(req,s);_store(req).revoke(req.cookies.get(COOKIE,""));_store(req).audit(s["email"],"session.revoked",str(s["user_id"]));response=JSONResponse({"ok":True});response.delete_cookie(COOKIE,path="/");response.delete_cookie(CSRF_COOKIE,path="/");return response

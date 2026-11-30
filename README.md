@@ -1,6 +1,6 @@
 # NxZenAI Industrial Suite — unified six-product client-demo candidate
 
-Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Google OIDC, invitation-bound registration, central product grants and signed internal identities are implemented. This remains a localhost client-demo candidate, not an enterprise-production release.
+Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Secure local email/password authentication, invitation-bound registration, central product grants and signed internal identities are implemented. The suite starts fully offline. This remains a localhost client-demo candidate, not an enterprise-production release.
 
 | Product | Port | Verified local-pilot scope |
 |---|---:|---|
@@ -19,17 +19,17 @@ The ports shown above are internal loopback listeners. Users enter only through 
 
 Python 3.10+ is required. Node.js plus Playwright/Chromium is needed only for browser acceptance. `start_all.sh` creates `.venv` and installs the declared Python requirements on first use.
 
-Configure Google OAuth exactly as described in `release-docs/GOOGLE_OAUTH_SETUP.md`, then run:
+For first-time Super Administrator provisioning, generate a one-time token outside the repository and start the suite:
 
 ```bash
 chmod +x start_all.sh test_all.sh
-export GOOGLE_OAUTH_CLIENT_ID='your-client-id.apps.googleusercontent.com'
-read -r -s -p 'Google client secret: ' GOOGLE_OAUTH_CLIENT_SECRET; printf '\n'; export GOOGLE_OAUTH_CLIENT_SECRET
-read -r -s -p 'One-time bootstrap secret: ' NXZENAI_BOOTSTRAP_TOKEN; printf '\n'; export NXZENAI_BOOTSTRAP_TOKEN
+export NXZENAI_BOOTSTRAP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 ./start_all.sh
 ```
 
-No OAuth secret is stored in source. The gateway creates a separate `platform.db`; existing product databases and historical local accounts are not rewritten. First bootstrap requires the cryptographically verified Google identity `bhargav@nxzenai.com` and the server-side one-time secret. Visit `/auth/google?flow=bootstrap` once, then remove the bootstrap variable and restart.
+Open `http://localhost:8100/bootstrap`, enter the one-time token and set a strong password for the reserved `bhargav@nxzenai.com` account. Then stop the suite, unset `NXZENAI_BOOTSTRAP_TOKEN`, and restart. Bootstrap is transactionally disabled after completion. The gateway creates or safely migrates `platform.db`; OAuth-linked historical identities remain intact but cannot log in until explicitly activated through a new administrator-issued invitation.
+
+Passwords are stored only as versioned, per-user salted scrypt hashes. See `release-docs/LOCAL_AUTH_SETUP.md` for bootstrap, invitation, registration and recovery procedures.
 
 For browser-test dependencies on a test workstation:
 
@@ -87,6 +87,6 @@ For recovery, stop the suite and back up all relevant SQLite databases as one re
 - Predictive Maintenance is an univariate statistical baseline; no failure prediction or RUL is provided.
 - Energy costs are tariff estimates, not invoiced charges; savings require measured before/after evidence.
 - Training progress is local; Studio SSO and progress synchronization are unavailable.
-- Google SSO and central product grants are implemented for the unified gateway. Live Google sign-in remains unverified until customer OAuth credentials are configured. Product data stores are organization-dedicated in this candidate, not row-level multi-tenant; deploy a separate database/service set per organization. HA, certified DR and production security validation remain absent.
+- Central local authentication and product grants are implemented for the unified gateway. Product data stores are organization-dedicated in this candidate, not row-level multi-tenant; deploy a separate database/service set per organization. MFA, email delivery, HA, certified DR and production security validation remain absent.
 
 Read `RELEASE_GATE.md`, `ACCEPTANCE_MATRIX.md`, and `MODULE_CONTRACTS.md` before pilot use.

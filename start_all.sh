@@ -51,8 +51,8 @@ done
 printf '\nNxZenAI Unified Industrial Suite (local-only)\n'
 printf 'Single client entry point http://localhost:8100\n'
 printf 'Six product services are internal; Knowledge Assistant and Training Hub are disabled.\n'
-if [ -z "${GOOGLE_OAUTH_CLIENT_ID:-}" ] || [ -z "${GOOGLE_OAUTH_CLIENT_SECRET:-}" ]; then
-  printf 'Google OAuth is not configured. See release-docs/GOOGLE_OAUTH_SETUP.md\n'
+if [ -z "${NXZENAI_BOOTSTRAP_TOKEN:-}" ]; then
+  printf 'Local authentication is ready. Set a one-time NXZENAI_BOOTSTRAP_TOKEN for first Super Admin provisioning.\n'
 fi
 printf 'Press Ctrl+C to stop.\n'
 wait
