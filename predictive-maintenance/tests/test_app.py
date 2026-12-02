@@ -1,4 +1,4 @@
-import importlib,sys
+import importlib,json,sys
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -29,3 +29,10 @@ def test_sensor_aliases_and_configured_ranges(tmp_path,monkeypatch):
  imported=c.post(f'/api/equipment/{eid}/readings/import',files={'file':('pressure.csv',valid,'text/csv')});assert imported.status_code==200 and imported.json()['inserted']==2,imported.text
  sensor=c.get(f'/api/equipment/{eid}').json()['sensors'][0];assert 'hydraulic_pressure_bar' in sensor['aliases_json'] and sensor['min_value']==100 and sensor['max_value']==180
  rejected=c.post(f'/api/equipment/{eid}/readings/import',files={'file':('bad.csv',b'timestamp,sensor,value,unit\n2026-01-02T00:00:00+00:00,pressure,181,bar\n','text/csv')});assert rejected.status_code==422 and 'configured realistic range' in rejected.text
+
+def test_repository_demo_fixture_matches_detector_v2_event_and_recovery(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);root=Path(__file__).parents[2];expected=json.loads((root/'synthetic-demo'/'predictive-maintenance-expected.json').read_text());fixture=(root/'synthetic-demo'/'predictive-maintenance-readings.csv').read_bytes()
+ eid=c.post('/api/equipment',json={'identifier':expected['equipment_identifier'],'type':'Pump','site':'Synthetic Plant','line':'A','metadata':{'synthetic':True},'sensors':[{'name':expected['sensor'],'unit':expected['unit'],'min_value':0,'max_value':50,'warning_z':3,'critical_z':5}]}).json()['id']
+ imported=c.post(f'/api/equipment/{eid}/readings/import',files={'file':('predictive-maintenance-readings.csv',fixture,'text/csv')});assert imported.status_code==200,imported.text;assert imported.json()['alerts_created']==expected['expected_alerts']
+ alerts=c.get('/api/alerts').json();assert len(alerts)==1 and alerts[0]['severity']==expected['expected_anomaly_window']['severity']
+ readings=c.get(f'/api/equipment/{eid}').json()['readings'];assert readings[-2]['timestamp']==expected['recovery_starts'] and readings[-2]['severity']=='normal';assert readings[-1]['severity']=='normal'

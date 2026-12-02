@@ -1,40 +1,28 @@
-# NxZenAI guided synthetic demonstration
+# NxZenAI guided six-product synthetic demonstration
 
-## Scenario and safety
+The active client experience uses one local email/password login and one browser origin: `http://localhost:8100`. Knowledge Assistant and Training Hub are preserved but inactive. Never sign in directly to a product service or use the retired `demo_seed.sh`.
 
-This demonstration represents **Sri City Precision Components (Synthetic)**, Line 1, producing bearing assemblies. `BRG-10`, `BATCH-42`, `PRESS-01`, `LINE1-METER-01` and supplier `Sri City Components Ltd` are fictional. Use a disposable extraction or explicitly selected test databases. None of the preparation commands opens or populates an application database.
-
-```bash
-.venv/bin/python prepare_synthetic_demo.py
-./start_all.sh
-```
-
-In another terminal, seed only the three products that have real integration contracts:
+Use a clean extraction or disposable database set. Prepare separate Super Admin, Operator, Reviewer and Viewer identities outside the repository:
 
 ```bash
-./demo_seed.sh
+.venv/bin/python prepare_client_demo.py --database /private/tmp/nxzenai-demo/platform.db
 ```
 
-The script asks silently for a demo reviewer password. It does not display or log the password. Each product still has its own account and session; there is no centralized authentication.
+The utility prompts for four distinct passwords, uses the existing bootstrap/invitation/registration paths, stores only hashes, and refuses to overwrite an existing database. Set `NXZENAI_PLATFORM_DB` to that isolated path before starting the isolated suite. See `release-docs/CLIENT_DEMO_RUNBOOK.md` for the complete environment and safety checklist.
 
 ## Guided journey
 
-1. **DocFlow (actual connected event):** Sign in as admin/uploader and upload `docflow/samples/purchase_order.txt`, `goods_receipt.txt`, `invoice_good.txt`, and optionally the discrepancy example. Use `reviewer1` in a separate session to approve PO/GRN/invoice. Inspect matching quantities, source fingerprint, discrepancy state and review history.
-2. **InventoryIQ receipt (actual connected event):** Seed the synthetic catalog, preview the approved GRN and import it. `BRG-10` moves from 80 to 130. Retry the identical request: the prior movement IDs return and stock remains 130.
-3. **Industrial Copilot:** Upload `industrial-copilot/samples/production.csv`. Filter Line 1/shift A, inspect KPI/OEE and downtime, export the selected report, and create/close a corrective action.
-4. **InventoryIQ consumption (actual connected event):** Preview the source production record and post `0.1 BRG-10` per finished unit for the record with actual output 470. Consumption is 47 and stock becomes 83. Retry: stock remains 83. Reconcile source fingerprints, movement IDs and correlation IDs.
-5. **QualityVision (independent contextual example):** Upload `synthetic-demo/quality-reference.png` as `REFERENCE-01`, then compare `quality-inspection.png` as `BATCH-42` on `Line 1`. A different reviewer records the human decision. This is a deterministic reference heuristic, not a connected quality event or validated classifier.
-6. **Knowledge Assistant (independent contextual example):** Upload `synthetic-demo/press-maintenance-sop.txt`, ask how PRESS-01 must be isolated, and open the cited evidence. Ask an unsupported question to observe the insufficient-evidence state. No LLM or semantic search is used.
-7. **Predictive Maintenance (independent contextual example):** Register `PRESS-01`, site `Sri City Precision Components (Synthetic)`, line `Line 1`, sensor `vibration` in `mm/s` with range 0–50. Import `predictive-maintenance-readings.csv`, investigate the statistical anomaly, acknowledge it with a reviewer and create/close a work order. No failure date or RUL is produced.
-8. **Energy Intelligence (independent contextual example):** Register cumulative meter `LINE1-METER-01`, the synthetic facility, 60-minute interval and ₹8.50/kWh estimate. Import `energy-readings.csv`; inspect missing interval, consumption, demand evidence and estimated cost. Record an action without claiming savings.
-9. **Training Hub (manual competency handoff):** Assign the Predictive Maintenance pathway to a learner. Submit `training-evidence.txt`; assess it in a separate trainer session. Progress is local. Studio SSO/progress synchronization is not implemented.
+1. **DocFlow:** Operator uploads the synthetic PO, GRN and invoice samples. Reviewer independently approves PO and GRN, verifies the three-way match, then approves the invoice. Show retained original bytes, fingerprint, review history, price exception and CSV export.
+2. **InventoryIQ:** Operator creates synthetic material/stock and a draft requisition. Reviewer or Manager approves it; Operator, Viewer and self-approval attempts remain rejected. Show ledger, demand, scenario, replenishment and audit evidence.
+3. **Industrial Copilot:** Operator uploads `industrial-copilot/samples/production.csv`. Show filters, source-backed KPIs/OEE, downtime, corrective actions, source download and filtered export.
+4. **QualityVision:** Operator uploads `synthetic-demo/quality-reference.png` and the candidate image. A different Reviewer records the human decision and inspects retained image evidence/difference mask. This is a deterministic heuristic, not validated defect classification.
+5. **Predictive Maintenance:** Operator registers the synthetic pump and imports `predictive-maintenance-readings.csv`. Show the detector-v2 seasonal baseline, one persistent anomaly event, recovery, Reviewer acknowledgment, assigned work order, closure and export. No failure prediction or RUL is provided.
+6. **Energy Intelligence:** Operator registers a cumulative meter and imports `energy-readings.csv`. Show kWh consumption versus kW demand, missing interval, anomaly incident, tariff estimate, Reviewer decision, evidence-backed action, closure and export. Do not claim measured savings.
 
-## What is genuinely integrated
+## Actual integrations
 
-| Handoff | Status | Mechanism |
-|---|---|---|
-| DocFlow approved GRN → InventoryIQ stock | Connected and tested | Authenticated HTTP, source fingerprint, idempotency key, correlation ID |
-| Copilot production record → InventoryIQ consumption | Connected and tested | Authenticated HTTP, source fingerprint, idempotency key, correlation ID |
-| Quality/knowledge/maintenance/energy/training context | Manual only | Shared fictional identifiers and documented human handoff; no fake synchronization |
+- Approved DocFlow GRN → explicit InventoryIQ receipt, with fingerprint, correlation ID and idempotent retry.
+- Copilot production record → explicit InventoryIQ consumption, with the same recovery controls.
+- Quality, Maintenance and Energy remain independent contextual workflows; no synchronization is implied.
 
-The executable 12-stage version of the connected journey is `verify_live.py`. The three Chromium harnesses exercise all eight products against disposable databases and credentials.
+Run `verify_live.py` for the 12-stage integration contract and `tests/run_unified_live.sh` for stateful single-origin browser acceptance. All demonstration records must remain synthetic and isolated from live databases.

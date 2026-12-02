@@ -2,7 +2,7 @@ import sqlite3,time
 import pytest
 from fastapi.testclient import TestClient
 import portal
-from platform_security import PASSWORD_SCHEME,PlatformStore,password_record,permissions_for,verify_password
+from platform_security import PASSWORD_SCHEME,PRODUCTS,PlatformStore,password_record,permissions_for,verify_password
 from shared.gateway_identity import AssertionError as IdentityAssertionError,issue,verify
 
 PASSWORD="Strong-Local-Pass-2026"
@@ -75,6 +75,27 @@ def test_dashboard_only_shows_grants_and_disabled_modules(client):
 def test_viewer_cannot_write_and_unauthenticated_rejected(client):
  assert not portal._can_proxy({"role":"viewer","products":["inventory"]},"inventory","api/movements","POST")
  assert client.get("/api/products").status_code==401 and client.get("/docflow/api/documents").status_code==401
+
+def test_inventory_requisition_decision_uses_explicit_approval_permission():
+ path="api/requisitions/42/decision"
+ for role in ("reviewer","manager","super_admin","organization_admin"):
+  assert portal._can_proxy({"role":role,"products":["inventory"]},"inventory",path,"POST"),role
+ for role in ("operator","viewer"):
+  assert not portal._can_proxy({"role":role,"products":["inventory"]},"inventory",path,"POST"),role
+ assert not portal._can_proxy({"role":"reviewer","products":["docflow"]},"inventory",path,"POST")
+
+def test_isolated_demo_identity_preparation_uses_secure_existing_flows(tmp_path):
+ from prepare_client_demo import DEMO_USERS,prepare
+ target=tmp_path/"isolated"/"platform.db";passwords={name:f"Secure-{name.title()}-Password-2026!" for name in ("super_admin","operator","reviewer","viewer")}
+ result=prepare(target,passwords)
+ assert result["organization"]=="synthetic-demo" and len(result["users"])==4
+ store=PlatformStore(target)
+ for role,email in DEMO_USERS.items():
+  user=store.authenticate(email,passwords[role],"demo-test");assert user["role"]==role and set(user["products"])==set(PRODUCTS)
+ with store.connect() as connection:
+  assert connection.execute("SELECT COUNT(*) FROM invitations WHERE used=1").fetchone()[0]==3
+  assert connection.execute("SELECT COUNT(*) FROM audit WHERE event IN ('registration.completed','super_admin.bootstrapped')").fetchone()[0]==4
+ with pytest.raises(FileExistsError):prepare(target,passwords)
 
 def test_signed_assertion_tamper_org_audience_and_expiry(monkeypatch):
  monkeypatch.setenv("NXZENAI_GATEWAY_SIGNING_KEY","test-signing-key-with-at-least-thirty-two-bytes");p={"sub":"s","email":"a@b.c","org":"o","role":"viewer","legacy_role":"viewer","permissions":["docflow.documents.read"],"sid":"sid"};token=issue(p,"docflow",now=1000);assert verify(token,"docflow",now=1001)["sub"]=="s"

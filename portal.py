@@ -37,6 +37,11 @@ def _can_proxy(s,product,path,method):
  permissions=set(permissions_for(s["role"],s["products"]));available=[x for x in permissions if x.startswith(product+".")]
  if method in ("GET","HEAD","OPTIONS"):return any(x.endswith(".read") for x in available)
  lowered=path.casefold()
+ # Explicitly map approval routes whose resource path lacks an approval verb.
+ # This keeps operators out while allowing the assigned reviewer to reach the
+ # product backend's transactional maker-checker enforcement.
+ if product=="inventory" and lowered.startswith("api/requisitions/") and lowered.endswith("/decision"):
+  return "inventory.requisitions.approve" in permissions
  if any(x in lowered for x in ("approve","review","acknowledge")):return any(x.endswith((".approve",".review")) for x in available)
  return any(x.endswith((".create",".manage")) for x in available)
 def _set_session(response,token,csrf):
@@ -302,7 +307,8 @@ async def proxy(product:str,path:str,req:Request):
  if not _can_proxy(s,product,path,req.method):raise HTTPException(403,"The assigned role does not permit this product action")
  if req.method not in ("GET","HEAD","OPTIONS"):
   origin=req.headers.get("origin","")
-  if origin and origin not in {"http://localhost:8100","http://127.0.0.1:8100"}:raise HTTPException(403,"Invalid request origin")
+  expected=f"{req.url.scheme}://{req.headers.get('host','')}"
+  if origin and not secrets.compare_digest(origin.rstrip("/"),expected.rstrip("/")):raise HTTPException(403,"Invalid request origin")
  target=PRODUCT_CONFIG[product][2]+"/"+path+("?"+req.url.query if req.url.query else "");headers={k:v for k,v in req.headers.items() if k.lower() not in HOP};headers[HEADER]=issue(_principal(s),AUDIENCE[product]);headers["x-forwarded-prefix"]="/"+product
  try:r=await req.app.state.http.request(req.method,target,headers=headers,content=await req.body())
  except httpx.HTTPError:raise HTTPException(502,"Product service is unavailable")

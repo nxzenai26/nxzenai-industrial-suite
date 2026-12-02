@@ -1,0 +1,135 @@
+Product,Feature name,Previous status,Current status,Evidence,Remaining restriction,Demo decision
+Platform,Single localhost entry point,PASS,PASS,portal.py:49-60; tests/run_unified_live.sh; live /health,,PASS
+Platform,Unified dashboard,PASS,PASS,portal.py:94-107; audit evidence/unified/dashboard-*.png,,PASS
+Platform,Local email/password login,PASS,PASS,portal.py:108-131; tests/test_portal.py:27-39,,PASS
+Platform,Logout,PASS,PASS,portal.py:147-152; tests/test_portal.py:67,,PASS
+Platform,Session persistence across refresh,PASS,PASS,tests/live_unified_gateway.mjs; platform_security.py:80-94,,PASS
+Platform,Session expiration,PASS,PASS,tests/test_portal.py:67; platform_security.py:79-94,,PASS
+Platform,Super Admin bootstrap,PASS,PASS,portal.py:116-144; tests/test_portal.py:27,,PASS
+Platform,Super Admin access,PASS,PASS,tests/live_unified_gateway.mjs; tests/test_portal.py,,PASS
+Platform,Team Access,PASS,PASS,portal.py:224-274; audit evidence/unified/team-access-*.png,,PASS
+Platform,My Access,PASS,PASS,portal.py:231-260; tests/test_portal.py:98,,PASS
+Platform,Issue invitation,PASS,PASS,portal.py:160-177; tests/live_unified_gateway.mjs,,PASS
+Platform,Invitation-bound registration,PASS,PASS,portal.py:112-137; tests/test_portal.py:43-53,,PASS
+Platform,Out-of-band invitation delivery,PARTIAL,PARTIAL,portal.py:268; tests/live_unified_gateway.mjs,No email delivery; manual authenticated channel required,CONDITIONAL
+Platform,Central role registry,PASS,PASS,platform_security.py:5-24; portal.py:249,,PASS
+Platform,Product grants,PASS,PASS,"portal.py:186-200; tests/test_portal.py:84,130",,PASS
+Platform,Immediate permission revocation,PASS,PASS,tests/test_portal.py:130,,PASS
+Platform,Account suspension,PASS,PASS,portal.py:186-200; tests/test_portal.py:93,,PASS
+Platform,Session revocation,PASS,PASS,portal.py:201-209; tests/test_portal.py:84,,PASS
+Platform,Administrative audit history,PARTIAL,PARTIAL,platform_security.py; tests/test_portal.py:108,Disposable administrative events,CONDITIONAL
+Platform,Organization admin scope,PASS,PASS,"portal.py:160-220; tests/test_portal.py:90,119",,PASS
+Platform,Product data organization isolation,PARTIAL,PARTIAL,README.md organization boundary; NXZENAI_SERVICE_ORG,Separate deployment/database required per organization,CONDITIONAL
+Platform,CSRF protection,PASS,PASS,portal.py:32-34; tests/test_portal.py:67,,PASS
+Platform,Signed internal identity assertion,PASS,PASS,shared/gateway_identity.py; tests/test_portal.py:79,,PASS
+Platform,Direct-backend bypass rejection,PASS,PASS,tests/run_unified_live.sh:47-61; 6/6 rejected,,PASS
+Platform,Human-readable browser authorization errors,PASS,PASS,portal.py:51-57,,PASS
+Platform,Responsive navigation and branding,PASS,PASS,shared/industrial_ui.css; 92/92 unified checks,,PASS
+Platform,Browser history,NOT TESTED,NOT TESTED,No dedicated history assertion,N/A,CONDITIONAL
+Platform,Gateway file upload/download,NOT TESTED,PASS,"32/32 stateful unified Chromium checks; multipart uploads, downloads, headers and byte hashes",Isolated synthetic data only,PASS
+Platform,Knowledge Assistant isolation,PASS,PASS,start_all.sh; /knowledge-assistant/ = 404,,PASS
+Platform,Training Hub isolation,PASS,PASS,start_all.sh; /training-hub/ = 404,,PASS
+Platform,Offline operation,PARTIAL,PARTIAL,start_all.sh:4-7; local tests,Fresh start may invoke pip installation,CONDITIONAL
+DocFlow,TXT document upload and identification,PASS,PASS,docflow/app.py:53-129; docflow/tests/test_app.py,,PASS
+DocFlow,Digital PDF extraction,PASS,PASS,docflow/tests/test_app.py:131,,PASS
+DocFlow,Scanned PDF OCR,NOT TESTED,NOT TESTED,docflow static UI; runtime dependency not verified,No scanned-OCR demo fixture,CONDITIONAL
+DocFlow,Original document preservation and download,PASS,PASS,docflow/app.py:235-244; verify_live.py stages 1-3,,PASS
+DocFlow,Purchase order workflow,PASS,PASS,docflow/tests/test_app.py:24; verify_live.py,,PASS
+DocFlow,Goods receipt workflow,PASS,PASS,docflow/app.py:165-178; verify_live.py,,PASS
+DocFlow,Supplier normalization and validation,PASS,PASS,"docflow/app.py:21,135-178; tests lines 96,139",,PASS
+DocFlow,Invoice three-way matching,PASS,PASS,docflow/app.py:135-163; verify_live.py stage 4,,PASS
+DocFlow,Partial receipts/invoices,PASS,PASS,"docflow/tests/test_app.py:75,117",,PASS
+DocFlow,Price mismatch detection,PASS,PASS,docflow/app.py:150-163; static sample,,PASS
+DocFlow,Over-receipt and cumulative over-invoice protection,PASS,PASS,"docflow/tests/test_app.py:75,117",,PASS
+DocFlow,Duplicate document/invoice prevention,PASS,PASS,docflow/app.py upload transaction; test line 117,,PASS
+DocFlow,Maker-checker review,PASS,PASS,docflow/app.py:188-220; verify_live.py,,PASS
+DocFlow,Rejection and exception handling,PASS,PASS,docflow static/index.html; product browser evidence,,PASS
+DocFlow,Review history and relationships,PASS,PASS,docflow/app.py:222-233; verify_live.py,,PASS
+DocFlow,Audit evidence,PASS,PASS,docflow app security/audit; tests,,PASS
+DocFlow,CSV export,PASS,PASS,docflow/app.py:306; original Chromium,,PASS
+DocFlow,InventoryIQ GRN eligibility contract,PASS,PASS,docflow/app.py:247-274; verify_live.py stage 5,,PASS
+DocFlow,Existing live demo completeness,PARTIAL,PARTIAL,docflow.db read-only audit,7 documents but zero preserved originals and no linked relationships,CONDITIONAL
+Industrial Copilot,Production CSV import,PASS,PASS,industrial-copilot/app.py:35-88,,PASS
+Industrial Copilot,Input validation and duplicate prevention,PASS,PASS,"industrial-copilot/tests/test_app.py:37,55",,PASS
+Industrial Copilot,KPI dashboard,PASS,PASS,app.py:90-128; browser evidence,,PASS
+Industrial Copilot,Planned versus actual output,PASS,PASS,app.py:90-128,,PASS
+Industrial Copilot,Line and shift filters,PASS,PASS,verify_live.py stage 6,,PASS
+Industrial Copilot,Downtime and Pareto,PASS,PASS,app.py:110-128; static/index.html,,PASS
+Industrial Copilot,Defect rate,PASS,PASS,app.py:100-128,,PASS
+Industrial Copilot,OEE validation and aggregate calculation,PASS,PASS,app.py:35-128; tests line 55,,PASS
+Industrial Copilot,Row-specific versus aggregate OEE export,PASS,PASS,app.py:184-200; test line 81,,PASS
+Industrial Copilot,Trend visualizations,PASS,PASS,static/index.html daily trends,,PASS
+Industrial Copilot,Corrective action creation/ownership/closure,PASS,PASS,app.py:140-169; verify_live.py,,PASS
+Industrial Copilot,Persistence,PASS,PASS,tests/test_app.py:74; verify_live.py stage 12,,PASS
+Industrial Copilot,Filtered CSV export,PASS,PASS,app.py:184-200; verify_live.py,,PASS
+Industrial Copilot,Production-consumption contract,PASS,PASS,app.py:202-229; verify_live.py stages 7-8,,PASS
+Industrial Copilot,AI copilot/conversational assistant,NOT TESTED,NOT TESTED,Deterministic analytics only,N/A,NO-GO
+Industrial Copilot,Existing live demo completeness,PASS,PASS,copilot.db read-only audit,,PASS
+InventoryIQ,Material registration,PASS,PASS,inventoryiq/app.py:118-130,,PASS
+InventoryIQ,Stock overview and on-hand calculation,PASS,PASS,app.py:51-116; original Chromium,,PASS
+InventoryIQ,Append-only movement ledger,PASS,PASS,tests/test_app.py:109,,PASS
+InventoryIQ,Movement duplicate protection,PASS,PASS,app.py:132-167; tests,,PASS
+InventoryIQ,Demand import/export,PASS,PASS,app.py:169-211,,PASS
+InventoryIQ,Forecasting with chronological holdout,PARTIAL,PARTIAL,app.py:56-81; no customer out-of-sample validation,49-day synthetic histories,CONDITIONAL
+InventoryIQ,Reorder point and suggested order,PASS,PASS,app.py:83-95; verify_live.py stage 10,,PASS
+InventoryIQ,Scenario simulation,PASS,PASS,app.py:218-232; original Chromium,,PASS
+InventoryIQ,Purchase requisition draft,PASS,PASS,app.py:234-244,,PASS
+InventoryIQ,Duplicate/overlap requisition warning,PASS,PASS,tests/test_app.py:135,,PASS
+InventoryIQ,Requisition maker-checker backend,PASS,PASS,app.py:246-259; verify_live.py stage 10,,PASS
+InventoryIQ,Requisition reviewer through unified gateway,FAIL,PASS,Reviewer and Manager approvals plus Operator/Viewer/self-approval/cross-org denials in stateful gateway suite,Dedicated-organization deployment remains required,PASS
+InventoryIQ,Approved requisition excluded from confirmed on-order,PASS,PASS,app.py:83-95; verify_live.py,,PASS
+InventoryIQ,Supplier-material governance,PASS,PASS,app.py:335-394; tests line 121,,CONDITIONAL
+InventoryIQ,DocFlow GRN preview/import,PASS,PASS,app.py:316-394; verify_live.py,,PASS
+InventoryIQ,Production consumption import,PASS,PASS,app.py:396-430; verify_live.py,,PASS
+InventoryIQ,Integration idempotency and retries,PASS,PASS,"verify_live.py stages 5,8,11",,PASS
+InventoryIQ,Integration history and correlation IDs,PASS,PASS,app.py:431-434; verify_live.py,,PASS
+InventoryIQ,Audit history,PASS,PASS,app.py:268-271,,PASS
+InventoryIQ,Exports/reporting,PASS,PASS,"app.py:203,261",,PASS
+InventoryIQ,Existing live demo completeness,PARTIAL,PARTIAL,inventory.db/platform.db read-only audit,"7 SKUs, 343 demand rows, 10 movements; no supplier mappings; no central reviewer account",CONDITIONAL
+QualityVision,Reference image upload,PASS,PASS,qualityvision/app.py:96-117,,PASS
+QualityVision,Image validation,PASS,PASS,app.py:38-45; tests line 36,,PASS
+QualityVision,Inspection creation and evidence retention,PASS,PASS,app.py:96-129; tests,,PASS
+QualityVision,Registered localized image difference,PARTIAL,PASS,17/17 refreshed QualityVision Chromium checks and stateful unified independent review,Heuristic only; no validated defect-classification claim,PASS
+QualityVision,Registration confidence handling,PASS,PASS,app.py:50-78,,PASS
+QualityVision,Difference mask,PASS,PASS,app.py:130-139; tests line 43,,PASS
+QualityVision,Inspection history/filter,PASS,PASS,app.py:90-95; static UI,,PASS
+QualityVision,Independent review/maker-checker,PASS,PASS,app.py:143-155; tests line 24,,PASS
+QualityVision,Audit history,PASS,PASS,app.py:156-159,,PASS
+QualityVision,CSV export,PASS,PASS,app.py:160-164,,PASS
+QualityVision,Validated defect classification,NOT TESTED,NOT TESTED,Heuristic disclosure in UI/app.py:104-112,No labeled industrial validation set,NO-GO
+QualityVision,Current browser workflow harness,FAIL,PASS,17/17 refreshed QualityVision Chromium checks,Synthetic images and human review only,PASS
+QualityVision,Existing live demo completeness,PARTIAL,PARTIAL,qualityvision.db read-only audit,3 inspections but zero human reviews; current records are pending,CONDITIONAL
+Predictive Maintenance,Equipment registration,PASS,PASS,predictive-maintenance/app.py:44-60,,PASS
+Predictive Maintenance,Sensor configuration and aliases,PASS,PASS,app.py:36-60; test line 26,,PASS
+Predictive Maintenance,Sensor CSV import/timestamp/unit validation,PASS,PASS,app.py:71-115,,PASS
+Predictive Maintenance,Historical readings and trend view,PASS,PASS,app.py:116-126; tests line 11,,CONDITIONAL
+Predictive Maintenance,Statistical anomaly detection,PARTIAL,PASS,"Detector-v2 fixture unit test, 23/23 populated browser checks and stateful unified event",Statistical anomaly detection only,PASS
+Predictive Maintenance,Persistent incident/alert creation,PASS,PASS,app.py:103-113; tests line 11,,CONDITIONAL
+Predictive Maintenance,Alert acknowledgement,PASS,PASS,app.py:127-137; tests,,PASS
+Predictive Maintenance,Work-order creation/assignment/status/closure,PASS,PASS,app.py:138-164; tests line 11,,PASS
+Predictive Maintenance,Persistence,PASS,PASS,tests/test_app.py:11,,PASS
+Predictive Maintenance,CSV export,PASS,PASS,app.py:165-168,,PASS
+Predictive Maintenance,Failure prediction/RUL,PASS,PASS,app.py:43; UI disclaimer,,PASS
+Predictive Maintenance,Repository demo anomaly fixture,FAIL,PASS,28 baseline + 3 persistent anomaly + recovery; exactly one alert verified,Synthetic calibration fixture only,PASS
+Predictive Maintenance,Existing live demo completeness,FAIL,PARTIAL,Detector-v2 fixture and complete isolated browser workflow pass; live database intentionally unchanged,Use isolated fixture; live database remains unpopulated,CONDITIONAL
+Energy Intelligence,Meter registration,PASS,PASS,energy-intelligence/app.py:36-44,,PASS
+Energy Intelligence,Cumulative and interval readings,PASS,PASS,app.py:46-94; tests,,PASS
+Energy Intelligence,Timestamp/duplicate/backfill validation,PASS,PASS,app.py:46-94; tests,,PASS
+Energy Intelligence,kWh/kW distinction,PASS,PASS,app.py:36-94; test line 19,,PASS
+Energy Intelligence,Consumption and demand calculation,PASS,PASS,energy tests; read-only live aggregate,,PASS
+Energy Intelligence,Estimated tariff cost,PASS,PASS,energy tests; read-only live aggregate,,PASS
+Energy Intelligence,Meter reset and negative delta exclusion,PASS,PASS,app.py:79-90; test line 9,,PASS
+Energy Intelligence,Missing intervals,PASS,PASS,app.py:78; test line 9,,PASS
+Energy Intelligence,Daily/weekly/monthly summaries and intensity,PASS,PASS,app.py:98-114; test line 9,,PASS
+Energy Intelligence,Anomaly detection and incident grouping,PASS,PASS,"app.py:84-93,115-125; test line 28",,CONDITIONAL
+Energy Intelligence,Alert review,PASS,PASS,app.py:126-132,,PASS
+Energy Intelligence,Efficiency actions assignment/closure,PASS,PASS,app.py:134-151; tests,,PASS
+Energy Intelligence,Savings claims control,PASS,PASS,static UI; close note states no savings claim,,PASS
+Energy Intelligence,Audit history,PASS,PASS,app.py:157-160,,PASS
+Energy Intelligence,Charts/tables,PARTIAL,PASS,23/23 populated Maintenance/Energy Chromium checks; desktop/tablet screenshots,Synthetic meter evidence only,PASS
+Energy Intelligence,CSV export,PASS,PASS,app.py:153-156; tests,,PASS
+Energy Intelligence,Existing live demo completeness,PASS,PASS,energy.db read-only audit,,PASS
+Cross-product,DocFlow approved GRN to Inventory receipt,PASS,PASS,verify_live.py stage 5,,PASS
+Cross-product,Copilot production to Inventory consumption,PASS,PASS,verify_live.py stages 7-8,,PASS
+Cross-product,Retry idempotency and failed-post visibility,PASS,PASS,"verify_live.py stages 5,8,11",,PASS
+Cross-product,Restart/backup restoration,PASS,PASS,verify_live.py stage 12,,PASS
