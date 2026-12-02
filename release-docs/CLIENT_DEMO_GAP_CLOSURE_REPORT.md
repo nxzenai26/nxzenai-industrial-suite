@@ -47,9 +47,9 @@ Evidence locations include `acceptance-evidence/20261202T232831Z`, `checkpoint-e
 
 ## Data integrity
 
-Before stabilization, 23 protected databases/credential artifacts were hashed and 15 SQLite-consistent backups were created under `/private/tmp/nxzenai-stabilization-20261202.RuX0Jc`. All backups passed `PRAGMA integrity_check`. The post-verification comparison was 23/23 byte-identical and all post backups passed integrity checks. The DocFlow consistent backup was identical before/after (`740a44733198e30e718ad9d646c17bcb4cfe3f22b5ab707631c4857696d9165f`).
+Before stabilization, 23 protected databases/credential artifacts were hashed and 15 SQLite-consistent backups were created under `/private/tmp/nxzenai-stabilization-20261202.RuX0Jc`. All backups passed `PRAGMA integrity_check`. The first post-verification comparison was 23/23 byte-identical. At the final release check, 22/23 remained byte-identical: the already-running live gateway recorded one successful login for the existing Super Admin, adding one server-side session and one `login.succeeded` audit event to `platform.db`. User count, grants, organizations, invitations and every product database remained unchanged. The event was preserved, not removed. The final online backup passed integrity checks. The DocFlow consistent backup was identical before/after (`740a44733198e30e718ad9d646c17bcb4cfe3f22b5ab707631c4857696d9165f`).
 
-The earlier audit's historical DocFlow raw-file transition from `fb8f…` to `8d07…` cannot be retrospectively attributed from a hash-only baseline. It occurred before this stabilization snapshot while the live process held the database. Logical counts and timestamps showed no business/audit delta. This work caused no further raw-file or logical change; no restore/checkpoint/write was performed against live data.
+The earlier audit's historical DocFlow raw-file transition from `fb8f…` to `8d07…` cannot be retrospectively attributed from a hash-only baseline. It occurred before this stabilization snapshot while the live process held the database. Logical counts and timestamps showed no business/audit delta. No restore, checkpoint, test seed or product-data write was performed against live data during stabilization; the final identity-store delta is the attributable live login described above.
 
 ## Closure matrix summary
 
