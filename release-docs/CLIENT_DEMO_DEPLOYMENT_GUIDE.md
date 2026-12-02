@@ -6,6 +6,6 @@ First-time provisioning requires a one-time `NXZENAI_BOOTSTRAP_TOKEN`. Optional 
 
 Routes: `/`, `/login`, `/register`, `/docflow/`, `/copilot/`, `/inventory/`, `/quality/`, `/maintenance/`, `/energy/`, `/admin/team`. Knowledge Assistant and Training Hub are deliberately absent.
 
-Rollback: stop the candidate, check out the known baseline `38e83359262fc57b9ca880539429d0b8290c17b4`, and use its launcher. Do not copy `platform.db` into a product directory and do not modify product databases during rollback. Existing product databases, local credentials, evidence and audit history were not migrated.
+Rollback: stop the candidate, check out the verified UI baseline `9843e42bd8c735afe8b7d378e43dbe0af5a8e441`, and use its launcher. Do not copy `platform.db` into a product directory and do not modify product databases during rollback. Existing product databases, local credentials, evidence and audit history were not migrated.
 
 Before a demo run `./test_all.sh`, `.venv/bin/python verify_live.py`, and `./tests/run_unified_live.sh`. Prepare disposable role-separated identities with `prepare_client_demo.py` and follow `CLIENT_DEMO_RUNBOOK.md`. Do not present synthetic metrics as customer production data.

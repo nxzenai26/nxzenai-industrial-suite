@@ -2,7 +2,7 @@
 
 ## Safety and preparation
 
-Use a clean extraction or disposable database set. Never point demo preparation at the repository's live databases. Use only synthetic files. The browser entry point is `http://localhost:8100`; do not sign in directly to internal services.
+Use a clean extraction containing no database or credential files. Never run the preparation sequence from the live working directory and never point it at the repository's live databases. Use only synthetic files. The browser entry point is `http://localhost:8100`; do not sign in directly to internal services.
 
 Preflight:
 
@@ -12,7 +12,7 @@ Preflight:
 NXZENAI_TEST_PORTAL_PORT=19300 ./tests/run_unified_live.sh
 ```
 
-Create role-separated identities in a new database outside the repository. Four distinct passwords are prompted and never echoed:
+Inside that clean extraction, create role-separated identities in a new database outside the extraction. Four distinct passwords are prompted and never echoed:
 
 ```bash
 mkdir -p /private/tmp/nxzenai-demo

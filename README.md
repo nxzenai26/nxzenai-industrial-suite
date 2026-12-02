@@ -1,6 +1,6 @@
 # NxZenAI Industrial Suite — unified six-product client-demo candidate
 
-Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Secure local email/password authentication, invitation-bound registration, central product grants and signed internal identities are implemented. The suite starts fully offline. This remains a localhost client-demo candidate, not an enterprise-production release.
+Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Secure local email/password authentication, invitation-bound registration, central product grants and signed internal identities are implemented. After dependencies are installed and cached, the application runtime needs no external service; a first installation may require package access. This remains a localhost client-demo candidate, not an enterprise-production release.
 
 | Active product | Unified route | Verified local-pilot scope |
 |---|---|---|
