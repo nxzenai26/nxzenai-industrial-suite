@@ -16,11 +16,20 @@ for(const viewport of [{name:'desktop',width:1440,height:960},{name:'tablet',wid
  response=await page.waitForLoadState('networkidle').then(()=>page);if(!page.url().endsWith('/'))throw Error('local login did not reach dashboard');checks++;
  if((await page.locator('article.card').count())!==6)throw Error('dashboard does not show six authorized modules');checks++;
  await page.screenshot({path:path.join(evidence,`dashboard-${viewport.name}.png`),fullPage:true});
- response=await page.goto(base+'/admin/',{waitUntil:'networkidle'});if(response.status()!==200||!(await page.locator('h1').textContent()).includes('Administration'))throw Error('administration console unavailable');checks++;
+ response=await page.goto(base+'/team/',{waitUntil:'networkidle'});if(response.status()!==200||!page.url().endsWith('/admin/team')||!(await page.locator('h1').textContent()).includes('Team Access'))throw Error('team access console unavailable');checks++;
+ if(await page.locator('#memberRows tr').count()<1)throw Error('team member list unavailable');checks++;
+ if(viewport.name==='desktop'){
+  await page.getByRole('button',{name:'Invite',exact:true}).click();await page.locator('#inviteForm input[name=email]').fill('browser-invite@example.com');await page.locator('#inviteForm button').click();await page.locator('#inviteLink').waitFor({state:'visible'});if(!(await page.locator('#inviteLink').inputValue()).includes('/register?invite='))throw Error('secure invitation URL unavailable');checks++;
+  page.once('dialog',d=>d.accept());await page.locator('#invitationRows button',{hasText:'Revoke'}).first().click();await page.getByText('Revoked',{exact:true}).waitFor();checks++;await page.getByRole('button',{name:'Members',exact:true}).click();
+ }
+ await page.reload({waitUntil:'networkidle'});if(await page.locator('#memberRows tr').count()<1)throw Error('team page did not survive refresh');checks++;
+ await page.screenshot({path:path.join(evidence,`team-access-${viewport.name}.png`),fullPage:true});
  for(const product of ['docflow','copilot','inventory','quality','maintenance','energy']){
   response=await page.goto(`${base}/${product}/`,{waitUntil:'networkidle'});if(response.status()!==200)throw Error(`${product} ${response.status()}`);checks++;
   if(page.url().includes(':8101')||page.url().includes(':8102')||page.url().includes(':8103')||page.url().includes(':8104')||page.url().includes(':8106')||page.url().includes(':8107'))throw Error(`${product} escaped gateway origin`);checks++;
-  if(viewport.name==='desktop')await page.screenshot({path:path.join(evidence,`${product}-desktop.png`),fullPage:true});
+  if(await page.locator('.nx-suitebar').count()!==1)throw Error(`${product} missing shared suite navigation`);checks++;
+  if(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2))throw Error(`${product} has page-level horizontal overflow`);checks++;
+  await page.screenshot({path:path.join(evidence,`${product}-${viewport.name}.png`),fullPage:true});
  }
  for(const disabled of ['knowledge-assistant','training-hub']){response=await context.request.get(`${base}/${disabled}/`);if(response.status()!==404)throw Error(`${disabled} unexpectedly exposed`);checks++;}
  await context.close();

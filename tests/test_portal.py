@@ -94,3 +94,41 @@ def test_suspended_account_cannot_login(client):
  uid=create_user(portal.app.state.store)
  with portal.app.state.store.connect() as c:c.execute("UPDATE users SET status='suspended' WHERE id=?",(uid,))
  assert client.post("/api/auth/login",json={"email":"person@example.com","password":PASSWORD}).status_code==401
+
+def test_team_routes_are_discoverable_and_non_admin_sees_only_my_access(client):
+ assert client.get("/team/",follow_redirects=False).headers["location"].startswith("/login")
+ viewer_token,_,_=session_for(portal.app.state.store,email="viewer@example.com",products=("docflow","energy"))
+ r=client.get("/team/",cookies={portal.COOKIE:viewer_token});assert r.status_code==200 and "Your platform permissions" in r.text and "viewer@example.com" in r.text
+ assert "admin@example.com" not in r.text
+ denied=client.get("/admin/team",cookies={portal.COOKIE:viewer_token});assert denied.status_code==403 and "Team administration is restricted" in denied.text
+ admin_token,_,_=session_for(portal.app.state.store,email="admin@example.com",role="organization_admin")
+ assert client.get("/team/",cookies={portal.COOKIE:admin_token},follow_redirects=False).headers["location"]=="/admin/team"
+ browser_error=client.get("/not-a-module/",headers={"Accept":"text/html"});assert browser_error.status_code==404 and "Page unavailable" in browser_error.text and "Unknown module" in browser_error.text
+
+def test_invitation_listing_expiry_revoke_and_audit(client):
+ token,csrf,_=session_for(portal.app.state.store,email="admin@example.com",role="organization_admin");cookies={portal.COOKIE:token,portal.CSRF_COOKIE:csrf};headers={"X-CSRF-Token":csrf}
+ created=client.post("/api/admin/invitations",cookies=cookies,headers=headers,json={"email":"invited@example.com","organization_id":"plant-a","role":"reviewer","products":["quality"],"expiry_hours":8});assert created.status_code==200
+ registration_token=created.json()["registration_url"].split("invite=",1)[1];overview=client.get("/api/admin/overview",cookies=cookies).json();invitation=overview["invitations"][0]
+ assert invitation["email"]=="invited@example.com" and "token_hash" not in invitation and invitation["revoked"]==0
+ assert client.post(f"/api/admin/invitations/{invitation['id']}/revoke",cookies=cookies,headers=headers).status_code==200
+ assert client.post("/api/auth/register",json={"email":"invited@example.com","password":PASSWORD,"invite_token":registration_token}).status_code==403
+ events=[x["event"] for x in client.get("/api/admin/overview",cookies=cookies).json()["audit"]];assert "invitation.revoked" in events
+ restarted=PlatformStore(portal.app.state.store.path)
+ with restarted.connect() as c:assert c.execute("SELECT revoked FROM invitations WHERE id=?",(invitation["id"],)).fetchone()[0]==1
+
+def test_org_admin_cannot_grant_peer_role_or_revoke_other_org_invite(client):
+ token,csrf,admin=session_for(portal.app.state.store,email="admin@example.com",role="organization_admin");cookies={portal.COOKIE:token,portal.CSRF_COOKIE:csrf};headers={"X-CSRF-Token":csrf}
+ assert client.post("/api/admin/invitations",cookies=cookies,headers=headers,json={"email":"peer@example.com","organization_id":"plant-a","role":"organization_admin","products":["docflow"]}).status_code==403
+ peer=create_user(portal.app.state.store,"peer-admin@example.com","organization_admin","plant-a")
+ assert client.put(f"/api/admin/users/{peer}/access",cookies=cookies,headers=headers,json={"role":"viewer","status":"active","products":["docflow"]}).status_code==403
+ assert client.post(f"/api/admin/users/{peer}/revoke-sessions",cookies=cookies,headers=headers).status_code==403
+ other_admin=create_user(portal.app.state.store,"other-admin@example.com","organization_admin","plant-b")
+ invitation_token=portal.app.state.store.invite(other_admin,"other-user@example.com","plant-b","viewer",["docflow"])
+ with portal.app.state.store.connect() as c:invitation_id=c.execute("SELECT id FROM invitations WHERE token_hash=?",(__import__('hashlib').sha256(invitation_token.encode()).hexdigest(),)).fetchone()[0]
+ assert client.post(f"/api/admin/invitations/{invitation_id}/revoke",cookies=cookies,headers=headers).status_code==403
+
+def test_product_revocation_is_immediate_for_existing_session(client):
+ admin_token,csrf,_=session_for(portal.app.state.store,email="admin@example.com",role="organization_admin");worker=create_user(portal.app.state.store,"worker@example.com","operator",products=("docflow","energy"));worker_token,_=portal.app.state.store.create_session(worker)
+ r=client.put(f"/api/admin/users/{worker}/access",cookies={portal.COOKIE:admin_token,portal.CSRF_COOKIE:csrf},headers={"X-CSRF-Token":csrf},json={"role":"operator","status":"active","products":["energy"]});assert r.status_code==200
+ me=client.get("/api/auth/me",cookies={portal.COOKIE:worker_token});assert me.status_code==200 and me.json()["products"]==["energy"]
+ assert not portal._can_proxy(portal.app.state.store.session(worker_token),"docflow","api/documents","GET")

@@ -31,6 +31,8 @@ Open `http://localhost:8100/bootstrap`, enter the one-time token and set a stron
 
 Passwords are stored only as versioned, per-user salted scrypt hashes. See `release-docs/LOCAL_AUTH_SETUP.md` for bootstrap, invitation, registration and recovery procedures.
 
+After sign-in, authorized administrators manage members, invitations, roles, product grants, account status, sessions and audit evidence at `http://localhost:8100/admin/team`. The discoverable alias `http://localhost:8100/team/` redirects administrators there and shows a private My Access summary to non-administrators. Organization scope does not make shared product databases multi-tenant; keep a dedicated deployment/database set per customer organization.
+
 For browser-test dependencies on a test workstation:
 
 ```bash

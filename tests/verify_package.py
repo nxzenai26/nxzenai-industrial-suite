@@ -7,7 +7,7 @@ ALL_PRODUCTS=["docflow","industrial-copilot","inventoryiq","qualityvision","know
 ACTIVE=[("docflow",8611,"docflow","NXZENAI_DOCFLOW_INTERNAL_URL"),("industrial-copilot",8612,"industrial-copilot","NXZENAI_COPILOT_INTERNAL_URL"),("inventoryiq",8613,"inventoryiq","NXZENAI_INVENTORY_INTERNAL_URL"),("qualityvision",8614,"qualityvision","NXZENAI_QUALITY_INTERNAL_URL"),("predictive-maintenance",8616,"predictive-maintenance","NXZENAI_MAINTENANCE_INTERNAL_URL"),("energy-intelligence",8617,"energy-intelligence","NXZENAI_ENERGY_INTERNAL_URL")]
 FORBIDDEN_NAMES={".local_admin_credentials",".env","node_modules",".venv",".git",".logs",".auth_recovery_backups","__pycache__",".pytest_cache","dist","acceptance-evidence","checkpoint-evidence","checkpoint2-evidence","final-evidence"}
 FORBIDDEN_SUFFIXES={".db",".sqlite",".sqlite3",".pem",".key",".token",".log",".pyc"}
-REQUIRED={"start_all.sh","test_all.sh","verify_live.py","README.md","package.json","platform_security.py","shared/gateway_identity.py","tests/run_unified_live.sh","tests/live_unified_gateway.mjs","release-docs/LOCAL_AUTH_IMPLEMENTATION_REPORT.md","release-docs/LOCAL_AUTH_SETUP.md","release-docs/LOCAL_AUTH_RBAC_TEST_REPORT.md","release-docs/LOCAL_AUTH_RELEASE_NOTES.md",*ALL_PRODUCTS}
+REQUIRED={"start_all.sh","test_all.sh","verify_live.py","README.md","package.json","platform_security.py","shared/gateway_identity.py","tests/run_unified_live.sh","tests/live_unified_gateway.mjs","release-docs/LOCAL_AUTH_IMPLEMENTATION_REPORT.md","release-docs/LOCAL_AUTH_SETUP.md","release-docs/LOCAL_AUTH_RBAC_TEST_REPORT.md","release-docs/LOCAL_AUTH_RELEASE_NOTES.md","release-docs/TEAM_ACCESS_RBAC_TEST_REPORT.md","release-docs/INDUSTRIAL_UI_DESIGN_SYSTEM.md","release-docs/SIX_PRODUCT_VISUAL_ACCEPTANCE_REPORT.md","release-docs/TEAM_UI_RELEASE_REPORT.md",*ALL_PRODUCTS}
 
 def safe_extract(bundle,extract):
  root=extract.resolve()
@@ -52,6 +52,7 @@ def main():
    for _,port,_,_ in ACTIVE:wait(f"http://127.0.0.1:{port}/api/health")
    wait("http://127.0.0.1:8610/health");client=httpx.Client(base_url="http://127.0.0.1:8610",timeout=10);login=client.post("/api/auth/login",json={"email":"bhargav@nxzenai.com","password":password});assert login.status_code==200,login.text
    assert client.get("/").status_code==200
+   assert client.get("/admin/team").status_code==200
    for slug in ("docflow","copilot","inventory","quality","maintenance","energy"):
     response=client.get(f"/{slug}/");assert response.status_code==200,(slug,response.status_code)
    for port in (8611,8612,8613,8614,8616,8617):assert httpx.get(f"http://127.0.0.1:{port}/api/auth/me").status_code==401

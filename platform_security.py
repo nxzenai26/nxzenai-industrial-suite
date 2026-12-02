@@ -64,6 +64,10 @@ class PlatformStore:
     if name not in user_columns:c.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
    session_columns={x[1] for x in c.execute("PRAGMA table_info(sessions)")}
    if "auth_epoch" not in session_columns:c.execute("ALTER TABLE sessions ADD COLUMN auth_epoch INTEGER NOT NULL DEFAULT -1")
+   invitation_columns={x[1] for x in c.execute("PRAGMA table_info(invitations)")}
+   if "revoked" not in invitation_columns:c.execute("ALTER TABLE invitations ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0")
+   c.execute("CREATE INDEX IF NOT EXISTS idx_invitations_org_created ON invitations(organization_id,created DESC)")
+   c.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created DESC)")
    if not c.execute("SELECT 1 FROM schema_meta WHERE key='local_auth_v1'").fetchone():
     c.execute("UPDATE sessions SET revoked=1");c.execute("INSERT INTO schema_meta VALUES('local_auth_v1',?)",(str(int(time.time())),));c.execute("INSERT INTO audit(actor,event,target,created) VALUES('system','local_auth.migrated','legacy sessions revoked',?)",(int(time.time()),))
  def audit(self,actor,event,target=""):
@@ -111,12 +115,12 @@ class PlatformStore:
   email=normalize_email(email);token=secrets.token_urlsafe(32);now=int(time.time())
   with self.connect() as c:
    if not c.execute("SELECT 1 FROM organizations WHERE id=? AND status='active'",(org,)).fetchone():raise ValueError("Organization is not active")
-   c.execute("INSERT INTO invitations(email,organization_id,role,products,token_hash,expires,created_by,created) VALUES(?,?,?,?,?,?,?,?)",(email,org,role,json.dumps(sorted(set(products))),_hash(token),now+lifetime,actor,now))
-  self.audit(str(actor),"invitation.created",email);return token
+   c.execute("INSERT INTO invitations(email,organization_id,role,products,token_hash,expires,created_by,created) VALUES(?,?,?,?,?,?,?,?)",(email,org,role,json.dumps(sorted(set(products))),_hash(token),now+lifetime,actor,now));owner=c.execute("SELECT email FROM users WHERE id=?",(actor,)).fetchone()
+  self.audit(owner[0] if owner else str(actor),"invitation.created",email);return token
  def register_invited(self,email,password,invite_token):
   email=normalize_email(email);scheme,salt,digest=password_record(password);now=int(time.time())
   with self.connect() as c:
-   c.execute("BEGIN IMMEDIATE");inv=c.execute("SELECT * FROM invitations WHERE token_hash=? AND used=0 AND expires>?",(_hash(invite_token),now)).fetchone()
+   c.execute("BEGIN IMMEDIATE");inv=c.execute("SELECT * FROM invitations WHERE token_hash=? AND used=0 AND revoked=0 AND expires>?",(_hash(invite_token),now)).fetchone()
    if not inv or not hmac.compare_digest(inv["email"],email):raise PermissionError("Invitation is invalid, expired, or does not match this email")
    existing=c.execute("SELECT * FROM users WHERE email=?",(email,)).fetchone()
    if existing:
