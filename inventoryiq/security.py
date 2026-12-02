@@ -9,6 +9,9 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from fastapi import HTTPException
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+from shared.gateway_identity import AssertionError as GatewayAssertionError, authenticate_request, gateway_mode
 
 class Credentials(BaseModel):
     username: str = Field(min_length=1,max_length=80)
@@ -23,7 +26,7 @@ def require_roles(request, *allowed):
 def install_security(app, db_path, base):
     base=Path(base)
     credential_file=Path(os.environ.get('APP_CREDENTIAL_FILE',base/'.local_admin_credentials'))
-    cookie_name='nx_'+base.name.replace('-','_')+'_session'
+    cookie_name='nx_'+base.name.replace('-','_')+'_session';audience=os.environ.get('NXZENAI_SERVICE_AUDIENCE',base.name)
     def conn():
         c=sqlite3.connect(db_path,timeout=15)
         c.execute('CREATE TABLE IF NOT EXISTS local_users (username TEXT PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL)')
@@ -54,6 +57,14 @@ def install_security(app, db_path, base):
     @app.middleware('http')
     async def guard(req:Request, call_next):
         path=req.url.path
+        if gateway_mode():
+            exempt=path=='/api/health' or path.startswith('/api/integration/v1/')
+            if not exempt:
+                try: identity_value=authenticate_request(req,audience)
+                except GatewayAssertionError:return JSONResponse({'detail':'Valid gateway authentication required'},status_code=401)
+                req.state.user=identity_value['sub'];req.state.email=identity_value['email'];req.state.organization=identity_value['org'];req.state.role=identity_value['legacy_role'];req.state.platform_role=identity_value['role'];req.state.permissions=tuple(identity_value['permissions'])
+            if path in ('/login','/api/auth/login'):return JSONResponse({'detail':'Standalone login is disabled in unified gateway mode'},status_code=404)
+            return await call_next(req)
         exempt=path=='/api/health' or path.startswith('/static/') or path in ('/login','/api/auth/login')
         if not exempt:
             identity_value=identity(req)

@@ -1,6 +1,6 @@
-# NxZenAI Industrial Suite — final local-pilot release
+# NxZenAI Industrial Suite — unified six-product client-demo candidate
 
-Eight independently secured FastAPI applications share one local launchpad and a consistent industrial workspace design. This release is approved only for a supervised, localhost/isolated-network pilot with synthetic or non-confidential data. It is **not enterprise-production-ready**.
+Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Secure local email/password authentication, invitation-bound registration, central product grants and signed internal identities are implemented. The suite starts fully offline. This remains a localhost client-demo candidate, not an enterprise-production release.
 
 | Product | Port | Verified local-pilot scope |
 |---|---:|---|
@@ -8,25 +8,30 @@ Eight independently secured FastAPI applications share one local launchpad and a
 | Industrial Copilot | 8102 | Production CSV, KPI/OEE, downtime, actions and filtered reports |
 | InventoryIQ | 8103 | Materials, ledger, demand, replenishment, requisitions and integration reconciliation |
 | QualityVision | 8104 | Reference-image heuristic and independent human review |
-| Knowledge Assistant | 8105 | Lexical retrieval, extractive answers and direct source evidence |
+| Knowledge Assistant | 8105 | **Disabled in the standard client runtime due to its unresolved P1 quality gate; source and data are preserved** |
 | Predictive Maintenance | 8106 | Statistical anomalies, alerts and maintenance work orders |
 | Energy Intelligence | 8107 | kWh intervals, kW demand, estimated costs, anomalies and actions |
-| Industrial Training Hub | 8108 | Local pathways, submissions, trainer review and competency |
+| Industrial Training Hub | 8108 | Preserved but outside client scope and not started by the standard launcher |
 
-Launchpad: `http://127.0.0.1:8100`.
+The ports shown above are internal loopback listeners. Users enter only through `http://localhost:8100` and use `/docflow/`, `/copilot/`, `/inventory/`, `/quality/`, `/maintenance/`, and `/energy/`.
 
 ## Clean installation and first login
 
 Python 3.10+ is required. Node.js plus Playwright/Chromium is needed only for browser acceptance. `start_all.sh` creates `.venv` and installs the declared Python requirements on first use.
 
+For first-time Super Administrator provisioning, generate a one-time token outside the repository and start the suite:
+
 ```bash
-chmod +x start_all.sh test_all.sh demo_seed.sh
-read -r -s -p "Initial administrator password: " NXZENAI_ADMIN_PASSWORD; printf '\n'
-export NXZENAI_ADMIN_PASSWORD
+chmod +x start_all.sh test_all.sh
+export NXZENAI_BOOTSTRAP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 ./start_all.sh
 ```
 
-The password environment variable is used only when a product creates its first local admin. Each product maintains a separate account, session and SQLite database; this is not centralized SSO. If the variable is omitted, each app generates a password in `<product>/.local_admin_credentials` with mode 600. Never commit those files. Existing accounts are not overwritten.
+Open `http://localhost:8100/bootstrap`, enter the one-time token and set a strong password for the reserved `bhargav@nxzenai.com` account. Then stop the suite, unset `NXZENAI_BOOTSTRAP_TOKEN`, and restart. Bootstrap is transactionally disabled after completion. The gateway creates or safely migrates `platform.db`; OAuth-linked historical identities remain intact but cannot log in until explicitly activated through a new administrator-issued invitation.
+
+Passwords are stored only as versioned, per-user salted scrypt hashes. See `release-docs/LOCAL_AUTH_SETUP.md` for bootstrap, invitation, registration and recovery procedures.
+
+After sign-in, authorized administrators manage members, invitations, roles, product grants, account status, sessions and audit evidence at `http://localhost:8100/admin/team`. The discoverable alias `http://localhost:8100/team/` redirects administrators there and shows a private My Access summary to non-administrators. Organization scope does not make shared product databases multi-tenant; keep a dedicated deployment/database set per customer organization.
 
 For browser-test dependencies on a test workstation:
 
@@ -51,6 +56,7 @@ Do not expose the services to the public internet. Terminate with Ctrl+C.
 ```bash
 ./test_all.sh
 .venv/bin/python verify_live.py
+./tests/run_unified_live.sh
 .venv/bin/python tests/run_browser_acceptance.py
 .venv/bin/python tests/run_expansion_acceptance.py
 .venv/bin/python tests/run_checkpoint2_acceptance.py
@@ -83,6 +89,6 @@ For recovery, stop the suite and back up all relevant SQLite databases as one re
 - Predictive Maintenance is an univariate statistical baseline; no failure prediction or RUL is provided.
 - Energy costs are tariff estimates, not invoiced charges; savings require measured before/after evidence.
 - Training progress is local; Studio SSO and progress synchronization are unavailable.
-- Platform accounts are separate; MFA, SSO, tenant isolation, HA, certified DR and production security validation are absent.
+- Central local authentication and product grants are implemented for the unified gateway. Product data stores are organization-dedicated in this candidate, not row-level multi-tenant; deploy a separate database/service set per organization. MFA, email delivery, HA, certified DR and production security validation remain absent.
 
 Read `RELEASE_GATE.md`, `ACCEPTANCE_MATRIX.md`, and `MODULE_CONTRACTS.md` before pilot use.

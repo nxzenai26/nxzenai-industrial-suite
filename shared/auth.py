@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from shared.gateway_identity import AssertionError as GatewayAssertionError, authenticate_request, gateway_mode
 
 ROLES=('admin','operator','uploader','reviewer')
 class Credentials(BaseModel):
@@ -14,7 +15,7 @@ def require_roles(request,*allowed):
  if request.state.role not in allowed:raise HTTPException(403,'Insufficient permission for this operation')
 
 def install_security(app,db_path,base,roles=ROLES):
- base=Path(base);credential_file=Path(os.environ.get('APP_CREDENTIAL_FILE',base/'.local_admin_credentials'));cookie='nx_'+base.name.replace('-','_')+'_session'
+ base=Path(base);credential_file=Path(os.environ.get('APP_CREDENTIAL_FILE',base/'.local_admin_credentials'));cookie='nx_'+base.name.replace('-','_')+'_session';audience=os.environ.get('NXZENAI_SERVICE_AUDIENCE',base.name)
  def conn():
   c=sqlite3.connect(db_path,timeout=15)
   c.execute('CREATE TABLE IF NOT EXISTS local_users(username TEXT PRIMARY KEY,salt TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL)')
@@ -36,6 +37,14 @@ def install_security(app,db_path,base,roles=ROLES):
  failed=[]
  @app.middleware('http')
  async def guard(req:Request,call_next):
+  if gateway_mode():
+   exempt=req.url.path=='/api/health' or req.url.path.startswith('/api/integration/v1/')
+   if not exempt:
+    try:who=authenticate_request(req,audience)
+    except GatewayAssertionError:return JSONResponse({'detail':'Valid gateway authentication required'},401)
+    req.state.user=who['sub'];req.state.email=who['email'];req.state.organization=who['org'];req.state.role=who['legacy_role'];req.state.platform_role=who['role'];req.state.permissions=tuple(who['permissions'])
+   if req.url.path in ('/login','/api/auth/login'):return JSONResponse({'detail':'Standalone login is disabled in unified gateway mode'},404)
+   return await call_next(req)
   exempt=req.url.path=='/api/health' or req.url.path.startswith('/static/') or req.url.path in ('/login','/api/auth/login')
   if not exempt:
    who=identity(req)
