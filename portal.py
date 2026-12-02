@@ -1,9 +1,10 @@
 """NxZenAI single-origin identity gateway for the six-product client pilot."""
 import hashlib, html, os, secrets, sqlite3, time
 from contextlib import asynccontextmanager
+from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 from platform_security import LEGACY_ROLE, PRODUCTS, ROLES, PlatformStore, permissions_for
 from shared.gateway_identity import HEADER, issue
@@ -17,6 +18,8 @@ PRODUCT_CONFIG={
  "energy":("Energy Intelligence","Meter intervals, demand, estimated cost and actions.",os.environ.get("NXZENAI_ENERGY_INTERNAL_URL","http://127.0.0.1:8107"))}
 AUDIENCE={"docflow":"docflow","copilot":"industrial-copilot","inventory":"inventoryiq","quality":"qualityvision","maintenance":"predictive-maintenance","energy":"energy-intelligence"}
 COOKIE="nxzenai_platform_session";CSRF_COOKIE="nxzenai_csrf";HOP={"connection","keep-alive","proxy-authenticate","proxy-authorization","te","trailers","transfer-encoding","upgrade","host","content-length","cookie",HEADER}
+ROOT=Path(__file__).resolve().parent
+PRODUCT_MARK={"docflow":"DF","copilot":"IC","inventory":"IQ","quality":"QV","maintenance":"PM","energy":"EI"}
 def route_path(target):return target.partition("?")[0] or "/"
 def _store(req):return req.app.state.store
 def _session(req):return _store(req).session(req.cookies.get(COOKIE,""))
@@ -57,14 +60,32 @@ async def browser_error(req:Request,exc:HTTPException):
 async def security_headers(req,call_next):
  response=await call_next(req);response.headers.update({"X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer","Permissions-Policy":"camera=(), microphone=(), geolocation=()","Content-Security-Policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'","Cache-Control":"no-store"});return response
 
-def shell(title,body,s=None,breadcrumb=""):
- nav='<a href="/">Overview</a>'+''.join(f'<a href="/{p}/">{html.escape(PRODUCT_CONFIG[p][0])}</a>' for p in (s or {}).get("products",[])) if s else ''
- if s:nav+=f'<a href="/team/">{"Team Access" if s["role"] in ("super_admin","organization_admin") else "My Access"}</a><button id="logout">Sign out</button>'
- user=f'<div class="identity"><b>{html.escape(s["email"])}</b><span>{html.escape(s["organization_id"])} · {html.escape(s["role"].replace("_"," ").title())}</span></div>' if s else ''
- crumb=f'<div class="breadcrumbs"><a href="/">Industrial Suite</a><span>›</span><b>{html.escape(breadcrumb or title)}</b></div>' if s else ''
- return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} · NxZenAI</title><style>
-:root{{--navy:#07172f;--navy-2:#102b50;--blue:#2368e8;--cyan:#35d4c1;--ink:#17233b;--muted:#63718a;--bg:#f3f6fb;--line:#dce4f0;--danger:#a52f3d;--ok:#087d62}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}}header{{min-height:72px;background:var(--navy);color:#fff;display:flex;align-items:center;gap:24px;padding:10px 28px;box-shadow:0 4px 22px #07172f30}}.brand{{font-weight:850;font-size:21px;white-space:nowrap}}.brand i{{color:var(--cyan);font-style:normal}}nav{{display:flex;gap:3px;align-items:center;flex:1;overflow:auto}}a{{color:inherit}}nav a{{color:#dce7fa;text-decoration:none;padding:9px 10px;border-radius:8px;white-space:nowrap;font-size:13px}}nav a:hover{{background:#ffffff13}}.identity{{display:grid;gap:2px;text-align:right;white-space:nowrap}}.identity span{{font-size:12px;color:#b9c8e0}}button,.button{{border:0;border-radius:9px;background:var(--blue);color:#fff;padding:10px 16px;font-weight:750;cursor:pointer;text-decoration:none;display:inline-block}}button:hover,.button:hover{{filter:brightness(.95)}}button.secondary,.button.secondary{{background:#e9f1ff;color:#174d9c}}button.danger{{background:var(--danger)}}button:disabled{{opacity:.45;cursor:not-allowed}}nav button{{background:transparent;border:1px solid #60708b;padding:8px 11px}}main{{max-width:1320px;margin:auto;padding:26px 34px 42px}}.breadcrumbs{{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:18px}}.breadcrumbs a{{color:#315f9f;text-decoration:none}}.hero{{background:linear-gradient(125deg,var(--navy),#123f77);color:#fff;border-radius:19px;padding:34px;box-shadow:0 14px 42px #15386c1c}}.eyebrow{{color:#168b7c;text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:850}}.hero .eyebrow{{color:var(--cyan)}}h1{{margin:.35em 0;font-size:clamp(28px,3.5vw,42px);letter-spacing:-.035em}}h2{{letter-spacing:-.02em}}.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}}.two{{grid-template-columns:repeat(2,minmax(0,1fr))}}.card{{background:#fff;border:1px solid var(--line);border-radius:15px;padding:22px;box-shadow:0 7px 24px #13264a0b}}.card p,.muted{{color:var(--muted);line-height:1.55}}.status{{color:var(--ok);font-weight:800}}label{{display:block;margin:12px 0 5px;font-weight:700;font-size:13px}}input,select{{width:100%;padding:10px 11px;border:1px solid #b8c5d7;border-radius:8px;margin-bottom:5px;background:#fff;font:inherit}}input:focus,select:focus{{border-color:var(--blue)}}form button{{margin-top:10px}}[role=alert]{{color:var(--danger);min-height:1.4em}}:focus-visible{{outline:3px solid #61e6d4;outline-offset:2px}}pre{{white-space:pre-wrap;overflow:auto}}.toolbar{{display:flex;gap:12px;align-items:end;flex-wrap:wrap}}.toolbar>*{{min-width:170px}}.tablewrap{{overflow:auto;border:1px solid var(--line);border-radius:10px}}table{{width:100%;border-collapse:collapse;font-size:13px}}th,td{{padding:11px 12px;text-align:left;border-bottom:1px solid #e7ecf3;vertical-align:top}}th{{background:#f6f8fc;color:#465975;white-space:nowrap}}tbody tr:hover{{background:#f8faff}}.pill{{display:inline-block;padding:4px 9px;border-radius:99px;background:#e8effb;color:#25569d;font-size:11px;font-weight:800}}.pill.ok{{background:#e2f5ed;color:#087356}}.pill.warn{{background:#fff1d8;color:#8c5900}}.pill.bad{{background:#fbe7e9;color:#932d39}}.actions{{display:flex;gap:7px;flex-wrap:wrap}}.actions button{{padding:7px 9px;font-size:12px}}.notice{{padding:12px 14px;border-radius:9px;background:#e9f3ff;color:#24517c;margin:12px 0}}.notice.error{{background:#fff0f1;color:#942d39}}.empty{{padding:28px;text-align:center;color:var(--muted)}}.tabs{{display:flex;gap:8px;margin:18px 0;flex-wrap:wrap}}.tabs button{{background:#eaf0f9;color:#294b78}}.tabs button.active{{background:var(--blue);color:white}}.hidden{{display:none!important}}@media(max-width:1050px){{header{{align-items:flex-start;flex-wrap:wrap}}nav{{order:3;width:100%}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}}}@media(max-width:720px){{.grid,.two{{grid-template-columns:1fr}}main{{padding:20px 16px}}.identity{{text-align:left}}header{{padding:13px 16px}}}}</style></head><body><header><a class="brand" href="/" aria-label="NxZenAI Industrial Suite home">N<i>x</i>ZenAI</a><nav aria-label="Suite navigation">{nav}</nav>{user}</header><main>{crumb}{body}</main><script>const c=document.cookie.match(/(?:^|; )nxzenai_csrf=([^;]+)/);document.getElementById('logout')?.addEventListener('click',async()=>{{await fetch('/auth/logout',{{method:'POST',headers:{{'X-CSRF-Token':decodeURIComponent(c?.[1]||'')}}}});location='/login'}});</script></body></html>'''
+def suite_shell(s,current="",context="Industrial Suite"):
+ links=[("","OV","Overview")]+[(p,PRODUCT_MARK[p],PRODUCT_CONFIG[p][0]) for p in s["products"]]
+ nav=""
+ for p,mark,label in links:
+  active='aria-current="page"' if current==(p or "overview") else ""
+  nav+=f'<a href="/{p}/" {active}><span class="nx-nav-mark">{mark}</span>{html.escape(label)}</a>' if p else f'<a href="/" {active}><span class="nx-nav-mark">{mark}</span>{label}</a>'
+ admin="Team Access" if s["role"] in ("super_admin","organization_admin") else "My Access"
+ team_active='aria-current="page"' if current=="team" else ""
+ nav+=f'<div class="nx-nav-label" style="margin-top:20px">Access</div><a href="/team/" {team_active}><span class="nx-nav-mark">AC</span>{admin}</a>'
+ return f'''<div class="nx-suite-shell"><header class="nx-shell-header"><button class="nx-mobile-menu nx-logout" data-nx-menu aria-label="Open navigation" aria-expanded="false">☰</button><a class="nx-brand" href="/" aria-label="NxZenAI Industrial Suite home"><img src="/assets/nxzenai-logo.webp" alt="NxZenAI"></a><div class="nx-header-context"><small>Industrial Suite</small><b>{html.escape(context)}</b></div><div class="nx-header-spacer"></div><div class="nx-identity"><b>{html.escape(s["email"])}</b><span>{html.escape(s["organization_id"])} · {html.escape(s["role"].replace("_"," ").title())}</span></div><button class="nx-logout" id="nx-platform-logout" type="button">Sign out</button></header><aside class="nx-shell-sidebar"><div class="nx-nav-label">Workspace</div><nav class="nx-shell-nav" aria-label="Suite navigation">{nav}</nav><div class="nx-sidebar-footer">Protected local pilot<br>Six active products · controlled access</div></aside><button class="nx-shell-overlay" data-nx-overlay aria-label="Close navigation"></button></div>'''
 
+def shell(title,body,s=None,breadcrumb=""):
+ head=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} · NxZenAI</title><link rel="stylesheet" href="/assets/industrial-ui.css"></head>'''
+ if not s:
+  auth=f'''<body><div class="nx-auth"><section class="nx-auth-brand"><img src="/assets/nxzenai-logo.webp" alt="NxZenAI"><div class="nx-eyebrow">Industrial operations workspace</div><h1>Evidence-led decisions across the plant.</h1><p>One secure local workspace for procurement, production, inventory, quality, maintenance and energy operations.</p></section><main class="nx-auth-content">{body}</main></div><script src="/assets/industrial-ui.js"></script></body></html>'''
+  return head+auth
+ current="team" if (breadcrumb or title) in ("Team Access","My Access") else "overview" if title=="Industrial Suite" else ""
+ crumb=f'<div class="nx-breadcrumbs"><a href="/">Industrial Suite</a><span aria-hidden="true">/</span><b>{html.escape(breadcrumb or title)}</b></div>'
+ return head+f'''<body><div class="nx-shell">{suite_shell(s,current,breadcrumb or title)}<main class="nx-shell-main"><div class="nx-content">{crumb}{body}</div></main></div><script>const c=document.cookie.match(/(?:^|; )nxzenai_csrf=([^;]+)/);document.getElementById('nx-platform-logout')?.addEventListener('click',async()=>{{await fetch('/auth/logout',{{method:'POST',headers:{{'X-CSRF-Token':decodeURIComponent(c?.[1]||'')}}}});location='/login'}});</script><script src="/assets/industrial-ui.js"></script></body></html>'''
+
+@app.get("/assets/industrial-ui.css")
+def industrial_ui_css():return FileResponse(ROOT/"shared"/"industrial_ui.css",media_type="text/css")
+@app.get("/assets/industrial-ui.js")
+def industrial_ui_js():return FileResponse(ROOT/"shared"/"industrial_ui.js",media_type="text/javascript")
+@app.get("/assets/nxzenai-logo.webp")
+def nxzenai_logo():return FileResponse(ROOT/"brand-asset"/"nxzenai-logo.webp",media_type="image/png")
 @app.get("/health")
 def health():return {"status":"healthy","service":"nxzenai-gateway","active_products":6,"knowledge_assistant":"disabled"}
 @app.get("/api/products")
@@ -79,12 +100,15 @@ async def dashboard(req:Request):
   name,description,url=PRODUCT_CONFIG[p];available=False
   try:available=(await req.app.state.http.get(url+"/api/health")).status_code==200
   except httpx.HTTPError:pass
-  cards.append(f'<article class="card"><div class="eyebrow">{p}</div><h2>{html.escape(name)}</h2><p>{html.escape(description)}</p><p class="status">{"Available" if available else "Temporarily unavailable"}</p><a class="button" href="/{p}/">Open module</a></article>')
- return shell("Industrial Suite",'<section class="hero"><div class="eyebrow">Applied AI for industrial operations</div><h1>One secure workspace. Six operational products.</h1><p>Client-demo environment · synthetic data is identified within each module · not an enterprise-production claim.</p></section><section class="grid">'+''.join(cards)+'</section>',s)
+  state_class="ok" if available else "warn";state="Available" if available else "Temporarily unavailable"
+  cards.append(f'<article class="card nx-product-card"><div class="nx-product-icon" aria-hidden="true">{PRODUCT_MARK[p]}</div><div><div class="nx-eyebrow">Operational module</div><h2>{html.escape(name)}</h2><p>{html.escape(description)}</p><span class="pill {state_class}">{state}</span></div><a class="button nx-card-action" href="/{p}/" aria-label="Open {html.escape(name)}">Open</a></article>')
+ admin="Team Access" if s["role"] in ("super_admin","organization_admin") else "My Access"
+ body=f'''<section class="nx-hero"><div class="nx-eyebrow">Applied AI for industrial operations</div><h1>Good to see you. Your operations workspace is ready.</h1><p>Move between authorized workflows without leaving this secure local origin. Synthetic demonstration records remain clearly identified inside each module.</p></section><div class="nx-dashboard-layout"><section><div class="nx-page-heading"><div><div class="nx-eyebrow">Authorized workspace</div><h2>Operational products</h2><p>Service status is checked from the running local applications.</p></div></div><div class="nx-product-list">{''.join(cards) or '<div class="card"><h2>No product access assigned</h2><p>Contact your organization administrator.</p></div>'}</div></section><aside class="nx-access-panel"><section class="card"><div class="nx-eyebrow">Current access</div><h2>{html.escape(s["role"].replace("_"," ").title())}</h2><dl class="nx-meta-list"><div><dt>Organization</dt><dd>{html.escape(s["organization_id"])}</dd></div><div><dt>Products</dt><dd>{len(s["products"])}</dd></div><div><dt>Session</dt><dd>Protected</dd></div></dl><a class="button secondary" href="/team/">Open {admin}</a></section><section class="card"><div class="nx-eyebrow">Environment</div><h2>Client demonstration</h2><p>This local pilot is not an enterprise-production readiness claim. Verify evidence before operational decisions.</p></section></aside></div>'''
+ return shell("Industrial Suite",body,s)
 @app.get("/login",response_class=HTMLResponse)
 def login(req:Request):
  if _session(req):return RedirectResponse("/",303)
- return shell("Sign in",'''<section class="card" style="max-width:520px;margin:8vh auto"><div class="eyebrow">Secure local access</div><h1>Sign in to NxZenAI</h1><p>Use the email and password registered for your organization.</p><form id="loginForm"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required minlength="14"><p id="error" role="alert"></p><button>Sign in</button></form><p><a href="/register">Have an invitation? Register</a></p></section><script>loginForm.onsubmit=async e=>{e.preventDefault();error.textContent='';const f=new FormData(e.target),r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.get('email'),password:f.get('password')})});if(r.ok)location='/';else{const d=await r.json();error.textContent=d.detail||'Sign-in failed'}}</script>''')
+ return shell("Sign in",'''<section class="card"><div class="nx-eyebrow">Secure local access</div><h1>Sign in to your workspace</h1><p>Use the email and password registered for your organization.</p><form id="loginForm"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required minlength="14"><p id="error" role="alert"></p><button>Sign in</button></form><p><a href="/register">Have an invitation? Complete registration</a></p></section><script>loginForm.onsubmit=async e=>{e.preventDefault();error.textContent='';const f=new FormData(e.target),r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.get('email'),password:f.get('password')})});if(r.ok)location='/';else{const d=await r.json();error.textContent=d.detail||'Sign-in failed'}}</script>''')
 @app.get("/register",response_class=HTMLResponse)
 def register(req:Request,invite:str=""):
  token=html.escape(invite,quote=True)
@@ -254,11 +278,20 @@ def _rewrite(content,content_type,prefix,s=None):
  for marker in ('"/api',"'/api",'"/static',"'/static"):text=text.replace(marker,marker[0]+prefix+marker[1:])
  text=text.replace('href="/"',f'href="{prefix}/"')
  if "text/html" in content_type and s and "<body" in text:
-  switch=''.join(f'<a href="/{p}/">{html.escape(PRODUCT_CONFIG[p][0])}</a>' for p in s["products"])
-  admin="Team Access" if s["role"] in ("super_admin","organization_admin") else "My Access"
-  bar=f'''<div class="nx-suitebar"><a class="nx-wordmark" href="/" aria-label="NxZenAI suite overview">N<span>x</span>ZenAI</a><details><summary>Switch product</summary><div class="nx-switcher">{switch}</div></details><a href="/team/">{admin}</a><div class="nx-principal"><b>{html.escape(s["email"])}</b><small>{html.escape(s["organization_id"])} · {html.escape(s["role"].replace("_"," ").title())}</small></div></div>'''
-  css='''<style>.nx-suitebar{min-height:58px;background:#07172f;color:#eaf2ff;display:flex;align-items:center;gap:18px;padding:9px 22px;position:relative;z-index:80;box-shadow:0 4px 18px #07172f2b;font:13px Inter,ui-sans-serif,system-ui,sans-serif}.nx-suitebar a{color:#eaf2ff;text-decoration:none}.nx-wordmark{font-size:19px;font-weight:850;margin-right:5px}.nx-wordmark span{color:#35d4c1}.nx-suitebar details{position:relative}.nx-suitebar summary{cursor:pointer;padding:8px 10px;border:1px solid #49627f;border-radius:8px;font-weight:700}.nx-switcher{position:absolute;top:42px;left:0;background:#102b50;border:1px solid #385474;border-radius:10px;padding:8px;width:230px;box-shadow:0 16px 40px #07172f55;display:grid}.nx-switcher a{padding:9px;border-radius:7px}.nx-switcher a:hover{background:#ffffff13}.nx-principal{margin-left:auto;display:grid;text-align:right}.nx-principal small{color:#adc0da;margin-top:2px}@media(max-width:900px){.nx-suitebar~.app{display:block!important}.nx-suitebar~.app .side,.nx-suitebar~.app .sidebar{width:100%!important;height:auto!important;position:static!important}.nx-suitebar~.app .sidebar nav{display:flex;overflow:auto}.nx-suitebar~.app .sidebar .nav{width:auto;white-space:nowrap}.nx-suitebar~.app .sidebar .snav{display:none}.nx-suitebar~.app .grid{grid-template-columns:1fr!important}.nx-suitebar~.app .main{padding:20px!important}.nx-suitebar~.app .scroll table{min-width:700px}}@media(max-width:760px){.nx-suitebar{flex-wrap:wrap;padding:10px 14px}.nx-principal{width:100%;margin:0;text-align:left}.nx-switcher{position:fixed;left:14px;right:14px;width:auto}.nx-suitebar+header{position:static!important;width:auto!important}.nx-suitebar~main{margin-top:20px!important}}</style>'''
-  text=text.replace("</head>",css+"</head>",1);at=text.find(">",text.find("<body"))+1;text=text[:at]+bar+text[at:]
+  product=prefix.strip("/")
+  text=text.replace("http://127.0.0.1:8100","/").replace("http://localhost:8100","/")
+  assets='<link rel="stylesheet" href="/assets/industrial-ui.css"><script defer src="/assets/industrial-ui.js"></script>'
+  text=text.replace("</head>",assets+"</head>",1)
+  body_start=text.find("<body");body_end=text.find(">",body_start)
+  original=text[body_start:body_end+1]
+  if "class=" in original:
+   original=original.replace('class="','class="nx-gateway ',1)
+  else:original=original[:-1]+' class="nx-gateway" data-product="'+html.escape(product)+'">'
+  text=text[:body_start]+original+text[body_end+1:]
+  bar=suite_shell(s,product,PRODUCT_CONFIG[product][0])
+  at=text.find(">",text.find("<body"))+1;text=text[:at]+bar+text[at:]
+  logout="""<script>document.getElementById('nx-platform-logout')?.addEventListener('click',async()=>{const c=document.cookie.match(/(?:^|; )nxzenai_csrf=([^;]+)/);await fetch('/auth/logout',{method:'POST',headers:{'X-CSRF-Token':decodeURIComponent(c?.[1]||'')}});location='/login'});</script>"""
+  text=text.replace("</body>",logout+"</body>",1)
  return text.encode()
 @app.api_route("/{product}/{path:path}",methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS","HEAD"])
 async def proxy(product:str,path:str,req:Request):

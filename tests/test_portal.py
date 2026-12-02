@@ -132,3 +132,10 @@ def test_product_revocation_is_immediate_for_existing_session(client):
  r=client.put(f"/api/admin/users/{worker}/access",cookies={portal.COOKIE:admin_token,portal.CSRF_COOKIE:csrf},headers={"X-CSRF-Token":csrf},json={"role":"operator","status":"active","products":["energy"]});assert r.status_code==200
  me=client.get("/api/auth/me",cookies={portal.COOKIE:worker_token});assert me.status_code==200 and me.json()["products"]==["energy"]
  assert not portal._can_proxy(portal.app.state.store.session(worker_token),"docflow","api/documents","GET")
+
+def test_branded_shell_assets_and_product_rewrite(client):
+ token,_,_=session_for(portal.app.state.store,email="designer@example.com",role="viewer",products=("docflow","energy"))
+ dashboard=client.get("/",cookies={portal.COOKIE:token});assert dashboard.status_code==200 and '/assets/nxzenai-logo.webp' in dashboard.text and 'nx-shell-sidebar' in dashboard.text
+ assert client.get('/assets/industrial-ui.css').status_code==200 and client.get('/assets/industrial-ui.js').status_code==200 and client.get('/assets/nxzenai-logo.webp').status_code==200
+ session=portal.app.state.store.session(token);rewritten=portal._rewrite(b'<html><head></head><body><header>legacy</header><main><a href="/api/items">Items</a></main></body></html>','text/html','/docflow',session).decode()
+ assert 'class="nx-gateway"' in rewritten and 'nx-suite-shell' in rewritten and 'aria-current="page"' in rewritten and 'href="/docflow/api/items"' in rewritten
