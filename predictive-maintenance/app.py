@@ -1,5 +1,5 @@
 from pathlib import Path
-import csv,io,json,math,os,sqlite3,statistics,sys
+import csv,hashlib,hmac,io,json,math,os,sqlite3,statistics,sys
 from datetime import datetime,timezone
 from fastapi import FastAPI,File,Form,HTTPException,Request,UploadFile
 from fastapi.responses import HTMLResponse,StreamingResponse
@@ -21,6 +21,10 @@ def connect():
  c.execute('CREATE TABLE IF NOT EXISTS work_orders(id INTEGER PRIMARY KEY AUTOINCREMENT,alert_id INTEGER,equipment_id INTEGER NOT NULL,title TEXT NOT NULL,assignee TEXT NOT NULL,status TEXT NOT NULL,notes TEXT NOT NULL,creator TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS work_order_history(id INTEGER PRIMARY KEY AUTOINCREMENT,work_order_id INTEGER NOT NULL,actor TEXT NOT NULL,status TEXT NOT NULL,note TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT NOT NULL,event TEXT NOT NULL,entity TEXT NOT NULL,entity_id INTEGER,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+ c.execute('CREATE TABLE IF NOT EXISTS ingestion_batches(id INTEGER PRIMARY KEY AUTOINCREMENT,equipment_id INTEGER NOT NULL,sha256 TEXT NOT NULL,response_json TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(equipment_id,sha256))')
+ reading_columns={x[1] for x in c.execute('PRAGMA table_info(readings)')}
+ if 'operating_mode' not in reading_columns:c.execute("ALTER TABLE readings ADD COLUMN operating_mode TEXT NOT NULL DEFAULT ''")
+ if 'load_value' not in reading_columns:c.execute('ALTER TABLE readings ADD COLUMN load_value REAL')
  columns={x[1] for x in c.execute('PRAGMA table_info(alerts)')}
  for name,definition in {'last_reading_id':'INTEGER','occurrences':'INTEGER NOT NULL DEFAULT 1','event_start':'TEXT','event_end':'TEXT','detector_version':'TEXT','evidence':'TEXT','updated':'TEXT'}.items():
   if name not in columns:c.execute(f'ALTER TABLE alerts ADD COLUMN {name} {definition}')
@@ -58,8 +62,14 @@ def create_equipment(data:Equipment,request:Request):
    c.executemany('INSERT INTO sensors(equipment_id,name,unit,min_value,max_value,warning_z,critical_z,aliases_json) VALUES(?,?,?,?,?,?,?,?)',[(item,s.name,s.unit,s.min_value,s.max_value,s.warning_z,s.critical_z,json.dumps([a.strip() for a in s.aliases if a.strip()])) for s in data.sensors]);c.commit()
  except sqlite3.IntegrityError:raise HTTPException(409,'Equipment identifier already exists')
  audit(request.state.user,'created','equipment',item);return {'id':item,'identifier':data.identifier}
-def analyze(history,value,sensor,timestamp):
- hour=datetime.fromisoformat(timestamp).hour;window=[x[1] for x in history if datetime.fromisoformat(x[0]).hour==hour][-28:]
+def analyze(history,value,sensor,timestamp,operating_mode='',load_value=None):
+ hour=datetime.fromisoformat(timestamp).hour
+ def comparable(x):
+  if datetime.fromisoformat(x[0]).hour!=hour:return False
+  if operating_mode and x[2]!=operating_mode:return False
+  if load_value is not None and x[3] is not None and abs(x[3]-load_value)>max(abs(load_value)*.2,1):return False
+  return True
+ window=[x[1] for x in history if comparable(x)][-28:]
  if len(window)<BASELINE_PERIODS:return None,'normal',f'Seasonal baseline forming: {len(window)}/{BASELINE_PERIODS} prior observations for UTC hour {hour:02d}.'
  median=statistics.median(window);mad=statistics.median(abs(x-median) for x in window);scale=1.4826*mad
  if scale<1e-9:
@@ -67,7 +77,8 @@ def analyze(history,value,sensor,timestamp):
  if scale<1e-9:score=0 if abs(value-median)<1e-9 else 99
  else:score=abs(value-median)/scale
  severity='critical' if score>=sensor['critical_z'] else ('warning' if score>=sensor['warning_z'] else 'normal')
- return round(score,3),severity,f'value={value:g}; seasonal median={median:g}; robust scale={scale:g}; score={score:.3f}; thresholds warning={sensor["warning_z"]:g}, critical={sensor["critical_z"]:g}; UTC hour={hour:02d}'
+ context=f'; mode={operating_mode}' if operating_mode else '; mode=unspecified';context+=f'; load={load_value:g}' if load_value is not None else '; load=unspecified'
+ return round(score,3),severity,f'value={value:g}; contextual seasonal median={median:g}; robust scale={scale:g}; score={score:.3f}; thresholds warning={sensor["warning_z"]:g}, critical={sensor["critical_z"]:g}; UTC hour={hour:02d}{context}'
 @app.post('/api/equipment/{item}/readings/import')
 async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
  require_roles(request,'admin','operator','uploader');raw=await file.read(2_000_001)
@@ -79,6 +90,8 @@ async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
  with connect() as c:
   equipment=c.execute('SELECT * FROM equipment WHERE id=?',(item,)).fetchone()
   if not equipment:raise HTTPException(404,'Equipment not found')
+  digest=hashlib.sha256(raw).hexdigest();prior_batch=c.execute('SELECT response_json FROM ingestion_batches WHERE equipment_id=? AND sha256=?',(item,digest)).fetchone()
+  if prior_batch:return {**json.loads(prior_batch['response_json']),'idempotent_replay':True}
   sensor_rows=list(c.execute('SELECT * FROM sensors WHERE equipment_id=?',(item,)));sensors={};
   for configured in sensor_rows:
    sensors[configured['name'].strip().casefold()]=configured
@@ -92,14 +105,18 @@ async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
    except (TypeError,ValueError):raise HTTPException(422,'Sensor values must be numeric')
    if not math.isfinite(value):raise HTTPException(422,'Sensor values must be finite')
    if not sensor['min_value']<=value<=sensor['max_value']:raise HTTPException(422,f'Value outside configured realistic range for {sensor["name"]}')
+   operating_mode=(row.get('operating_mode') or '').strip()[:80]
+   try:load_value=float(row['load']) if row.get('load','').strip() else None
+   except ValueError:raise HTTPException(422,'Load context must be numeric')
+   if load_value is not None and not math.isfinite(load_value):raise HTTPException(422,'Load context must be finite')
    timestamp=parse_time(row['timestamp']);key=(sensor['id'],timestamp)
    if key in seen:raise HTTPException(409,'Duplicate sensor timestamp in upload')
-   seen.add(key);parsed.append((timestamp,sensor,value))
+   seen.add(key);parsed.append((timestamp,sensor,value,operating_mode,load_value))
   parsed.sort(key=lambda x:x[0]);c.execute('BEGIN IMMEDIATE');inserted=alerts=0
   try:
-   for timestamp,sensor,value in parsed:
-    history=[(x['timestamp'],x['value']) for x in c.execute('SELECT timestamp,value FROM readings WHERE sensor_id=? AND timestamp<? ORDER BY timestamp',(sensor['id'],timestamp))]
-    score,severity,evidence=analyze(history,value,sensor,timestamp);cur=c.execute('INSERT INTO readings(equipment_id,sensor_id,timestamp,value,score,severity,evidence,detector_version) VALUES(?,?,?,?,?,?,?,?)',(item,sensor['id'],timestamp,value,score,severity,evidence,DETECTOR));inserted+=1
+   for timestamp,sensor,value,operating_mode,load_value in parsed:
+    history=[(x['timestamp'],x['value'],x['operating_mode'],x['load_value']) for x in c.execute('SELECT timestamp,value,operating_mode,load_value FROM readings WHERE sensor_id=? AND timestamp<? ORDER BY timestamp',(sensor['id'],timestamp))]
+    score,severity,evidence=analyze(history,value,sensor,timestamp,operating_mode,load_value);cur=c.execute('INSERT INTO readings(equipment_id,sensor_id,timestamp,value,score,severity,evidence,detector_version,operating_mode,load_value) VALUES(?,?,?,?,?,?,?,?,?,?)',(item,sensor['id'],timestamp,value,score,severity,evidence,DETECTOR,operating_mode,load_value));inserted+=1
     recent=[x[0] for x in c.execute('SELECT severity FROM readings WHERE sensor_id=? AND timestamp<=? ORDER BY timestamp DESC LIMIT ?',(sensor['id'],timestamp,PERSISTENCE_WINDOW))]
     persistent=sum(x!='normal' for x in recent)>=PERSISTENCE_REQUIRED
     if severity!='normal' and persistent:
@@ -110,9 +127,9 @@ async def import_readings(item:int,request:Request,file:UploadFile=File(...)):
        combined='critical' if 'critical' in (prior['severity'],severity) else 'warning';c.execute('UPDATE alerts SET last_reading_id=?,occurrences=occurrences+1,event_end=?,severity=?,message=?,detector_version=?,evidence=?,updated=? WHERE id=?',(cur.lastrowid,timestamp,combined,f'{sensor["name"]} persistent {combined}: {evidence}',DETECTOR,evidence,datetime.now(timezone.utc).isoformat(),prior['id']));merged=True
      if not merged:
       c.execute('''INSERT INTO alerts(reading_id,equipment_id,severity,message,last_reading_id,occurrences,event_start,event_end,detector_version,evidence,updated) VALUES(?,?,?,?,?,1,?,?,?,?,?)''',(cur.lastrowid,item,severity,f'{sensor["name"]} persistent {severity}: {evidence}',cur.lastrowid,timestamp,timestamp,DETECTOR,evidence,datetime.now(timezone.utc).isoformat()));alerts+=1
-   c.commit()
+   response={'inserted':inserted,'alerts_created':alerts,'detector_version':DETECTOR,'idempotent_replay':False};c.execute('INSERT INTO ingestion_batches(equipment_id,sha256,response_json,actor) VALUES(?,?,?,?)',(item,digest,json.dumps(response,sort_keys=True),request.state.user));c.commit()
   except sqlite3.IntegrityError:c.rollback();raise HTTPException(409,'A sensor reading with this timestamp already exists')
- audit(request.state.user,f'imported {inserted} readings','equipment',item);return {'inserted':inserted,'alerts_created':alerts,'detector_version':DETECTOR}
+ audit(request.state.user,f'imported {inserted} readings','equipment',item);return response
 @app.get('/api/equipment')
 def equipment_list():
  with connect() as c:return [dict(x) for x in c.execute('''SELECT e.*,COUNT(DISTINCT r.id) readings,COUNT(DISTINCT CASE WHEN a.status='open' THEN a.id END) open_alerts FROM equipment e LEFT JOIN readings r ON r.equipment_id=e.id LEFT JOIN alerts a ON a.equipment_id=e.id GROUP BY e.id ORDER BY e.identifier''')]
@@ -170,3 +187,13 @@ def export():
 def audit_log(request:Request):
  require_roles(request,'admin','reviewer')
  with connect() as c:return [dict(x) for x in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')]
+
+def require_integration(request):
+ expected=os.environ.get('NXZENAI_INTEGRATION_KEY','');supplied=request.headers.get('x-nxzenai-integration-key','')
+ if not expected:raise HTTPException(503,'CMMS integration contract is not configured')
+ if not hmac.compare_digest(expected,supplied):raise HTTPException(401,'Invalid integration credential')
+@app.get('/api/integration/v1/work-orders')
+def cmms_contract(request:Request):
+ require_integration(request)
+ with connect() as c:rows=[dict(x) for x in c.execute('''SELECT w.*,e.identifier,a.severity alert_severity,a.event_start,a.event_end,a.detector_version FROM work_orders w JOIN equipment e ON e.id=w.equipment_id LEFT JOIN alerts a ON a.id=w.alert_id ORDER BY w.id''')]
+ return {'contract_version':'v1','source_system':'predictive-maintenance','capability':'advisory_statistical_anomaly','work_orders':rows}

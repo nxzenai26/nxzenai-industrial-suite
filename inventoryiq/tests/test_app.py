@@ -137,3 +137,14 @@ def test_overlapping_requisition_returns_visible_warning_without_merging():
  first=c.post('/api/requisitions',json=payload);assert first.status_code==200
  second=c.post('/api/requisitions',json=payload);assert second.status_code==200 and first.json()['id'] in second.json()['overlap_warning']['overlapping_requisition_ids']
  assert second.json()['id']!=first.json()['id']
+
+def test_governed_master_confirmed_po_and_forecast_report():
+ login();master={'lines':[{'sku':'PILOT-PO-1','name':'Pilot bearing','category':'Components','unit':'pcs','unit_cost':25,'supplier':'Governed Supplier','lead_days':7,'safety_stock':5,'min_order':10,'location':'A-1','alternate_suppliers':['Approved Alternate']}]}
+ imported=c.post('/api/materials/master/import',json=master);assert imported.status_code==200,imported.text;assert imported.json()['created']==1
+ po={'lines':[{'source_system':'pilot-erp','po_number':'PO-PILOT-1','sku':'PILOT-PO-1','supplier':'Governed Supplier','ordered_qty':40,'status':'confirmed','source_fingerprint':'abcdef0123456789abcdef0123456789'}]}
+ first=c.post('/api/purchase-orders/confirmed/import',json=po);assert first.status_code==200,first.text;assert first.json()['created']==1
+ replay=c.post('/api/purchase-orders/confirmed/import',json=po);assert replay.status_code==200 and replay.json()['idempotent_replays']==1
+ material=next(x for x in c.get('/api/overview').json()['items'] if x['sku']=='PILOT-PO-1');assert material['on_order']==40 and material['replenishment']['confirmed_on_order']==40
+ assert c.post('/api/purchase-orders/confirmed/import',json={'lines':[dict(po['lines'][0],ordered_qty=41)]}).status_code==409
+ bad={'lines':[dict(po['lines'][0],po_number='PO-PILOT-2',supplier='Unknown Supplier',source_fingerprint='bbbbbb0123456789abcdef0123456789')]};assert c.post('/api/purchase-orders/confirmed/import',json=bad).status_code==422
+ report=c.get('/api/forecast/evaluation.csv');assert report.status_code==200 and 'naive_baseline_mae' in report.text and 'customer_validation' in report.text

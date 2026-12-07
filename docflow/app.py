@@ -4,7 +4,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pathlib import Path
 from datetime import datetime, timezone
-import sqlite3, re, csv, io, json, os, hashlib, subprocess, unicodedata, hmac
+import sqlite3, re, csv, io, json, os, hashlib, subprocess, unicodedata, hmac, statistics
 from decimal import Decimal, InvalidOperation
 from fastapi import Request
 import fitz
@@ -44,37 +44,70 @@ def connect():
  c.execute('CREATE TABLE IF NOT EXISTS document_originals(document_id INTEGER PRIMARY KEY,filename TEXT NOT NULL,content_type TEXT NOT NULL,sha256 TEXT NOT NULL,size INTEGER NOT NULL,content BLOB NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
  c.execute('CREATE TABLE IF NOT EXISTS document_links(id INTEGER PRIMARY KEY AUTOINCREMENT,source_document_id INTEGER NOT NULL,target_document_id INTEGER NOT NULL,relation TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(source_document_id,target_document_id,relation))')
  c.execute('CREATE TABLE IF NOT EXISTS integration_events(id INTEGER PRIMARY KEY AUTOINCREMENT,correlation_id TEXT NOT NULL,event TEXT NOT NULL,entity_id INTEGER NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+ c.execute('CREATE TABLE IF NOT EXISTS document_financials(document_id INTEGER PRIMARY KEY,subtotal REAL NOT NULL,tax REAL NOT NULL,freight REAL NOT NULL,discount REAL NOT NULL,misc_charges REAL NOT NULL,reconciled_total REAL NOT NULL,extraction_method TEXT NOT NULL,extraction_confidence REAL,template_version TEXT NOT NULL)')
  c.commit();return c
 
 def get_all(connection=None):
  if connection is not None:return [dict(x) for x in connection.execute('SELECT * FROM documents ORDER BY id DESC')]
  with connect() as c:return [dict(x) for x in c.execute('SELECT * FROM documents ORDER BY id DESC')]
 
-def extract(text,name):
+def extraction_template():
+ path=os.environ.get('NXZENAI_DOCFLOW_TEMPLATE_FILE','').strip()
+ if not path:return {'version':'builtin-v1','fields':{},'kinds':{}}
+ try:
+  data=json.loads(Path(path).read_text(encoding='utf-8'))
+  if not isinstance(data,dict):raise ValueError
+  return {'version':str(data.get('version','customer-v1'))[:80],'fields':data.get('fields',{}),'kinds':data.get('kinds',{}),'line_pattern':data.get('line_pattern')}
+ except (OSError,ValueError,json.JSONDecodeError):raise HTTPException(503,'Configured extraction template is invalid or unavailable')
+
+def extract(text,name,extraction_method='digital_text',extraction_confidence=1.0):
+ template=extraction_template()
  def pick(pattern,default=''):
   m=re.search(pattern,text,re.I|re.M)
   return m.group(1).strip() if m else default
+ def pattern(field,default):return template.get('fields',{}).get(field,default)
  kind='GRN' if re.search(r'goods\s+received|GRN\s*(?:number|#)',text,re.I) else ('PO' if re.search(r'purchase\s+order|PO\s*#',text,re.I) and not re.search(r'\binvoice\b',text,re.I) else 'Invoice')
  field={'PO':r'(?:purchase\s+order\s*(?:number|no\.?|#)|PO\s*#)\s*[:#-]?\s*([A-Z0-9\-/]+)',
         'Invoice':r'(?:invoice\s*(?:number|no\.?|#)|invoice\s*#)\s*[:#-]?\s*([A-Z0-9\-/]+)',
         'GRN':r'(?:GRN\s*(?:number|no\.?|#)|goods\s+received\s*(?:number|no\.?|#))\s*[:#-]?\s*([A-Z0-9\-/]+)'}
- number=pick(field[kind]);vendor=pick(r'(?:vendor|supplier)\s*[:=-]\s*(.+)')
- amount_text=pick(r'(?:grand\s+total|total\s+amount|amount|total)\s*[:=₹$ ]+([0-9,]+(?:\.[0-9]{1,2})?)')
- po_ref=pick(r'(?:PO\s*(?:ref|reference|number|no\.?|#)|purchase\s+order\s+ref)\s*[:#=-]?\s*([A-Z0-9\-/]+)') if kind!='PO' else number
+ number=pick(template.get('kinds',{}).get(kind,{}).get('number',field[kind]));vendor=pick(pattern('vendor',r'(?:vendor|supplier)\s*[:=-]\s*(.+)'))
+ amount_text=pick(pattern('total',r'^\s*(?:grand\s+total|total\s+amount|invoice\s+total|amount|total)\s*[:=₹$ ]+([0-9,]+(?:\.[0-9]{1,2})?)'))
+ po_ref=pick(pattern('po_ref',r'(?:PO\s*(?:ref|reference|number|no\.?|#)|purchase\s+order\s+ref)\s*[:#=-]?\s*([A-Z0-9\-/]+)')) if kind!='PO' else number
  if not number or not vendor or (kind!='GRN' and not amount_text):raise HTTPException(422,'Required document fields missing (number, vendor, and total for PO/invoice)')
  lines=[]
- for m in re.finditer(r'^\s*(?:Item|Line)\s*[:#-]?\s*([A-Z0-9_.-]+)\s*\|\s*Qty\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\|\s*(?:Unit\s*Price|Price)\s*[:=]\s*([0-9,.]+))?\s*$',text,re.I|re.M):
+ line_pattern=template.get('line_pattern') or r'^\s*(?:Item|Line)\s*[:#-]?\s*([A-Z0-9_.-]+)\s*\|\s*Qty\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\|\s*(?:Unit\s*Price|Price)\s*[:=]\s*([0-9,.]+))?\s*$'
+ for m in re.finditer(line_pattern,text,re.I|re.M):
   sku=m.group(1).upper();qty=float(m.group(2));price=float((m.group(3) or '0').replace(',',''))
   if qty<=0 or price<0:raise HTTPException(422,'Invalid line-item quantity or unit price')
   if sku in [x['sku'] for x in lines]:raise HTTPException(422,'Duplicate SKU on document')
   lines.append({'sku':sku,'quantity':qty,'unit_price':price})
  if not lines:raise HTTPException(422,'No line items detected; use Item: SKU | Qty: 10 | Unit Price: 125.00')
  amount=float(amount_text.replace(',','')) if amount_text else 0.0
+ def charge(field_name,label):
+  value=pick(pattern(field_name,rf'(?:{label})\s*[:=₹$ ]+([0-9,]+(?:\.[0-9]{{1,2}})?)'),'0')
+  try:return Decimal(value.replace(',',''))
+  except InvalidOperation:raise HTTPException(422,f'Invalid {field_name} amount')
+ tax=charge('tax','tax|gst|vat');freight=charge('freight','freight|shipping');discount=charge('discount','discount');misc=charge('misc_charges',r'misc(?:ellaneous)?\s+charges?|other\s+charges?')
+ subtotal=sum(Decimal(str(x['quantity']))*Decimal(str(x['unit_price'])) for x in lines);reconciled=subtotal+tax+freight+misc-discount
  if kind!='GRN':
-  calculated=sum(Decimal(str(x['quantity']))*Decimal(str(x['unit_price'])) for x in lines)
-  if abs(calculated-Decimal(str(amount)))>Decimal('0.01'):raise HTTPException(422,'Line-item subtotal differs from declared total; taxes and charges are not supported in this pilot')
+  if abs(reconciled-Decimal(str(amount)))>Decimal('0.01'):raise HTTPException(422,'Line subtotal plus taxes/freight/miscellaneous charges less discounts does not reconcile to declared total')
  if kind!='PO' and not po_ref:raise HTTPException(422,'PO Ref required for invoice or GRN')
- return dict(filename=name,kind=kind,number=number,vendor=vendor,amount=amount,po_ref=po_ref,lines=lines)
+ financials={'subtotal':float(subtotal),'tax':float(tax),'freight':float(freight),'discount':float(discount),'misc_charges':float(misc),'reconciled_total':float(reconciled),'extraction_method':extraction_method,'extraction_confidence':extraction_confidence,'template_version':template['version']}
+ return dict(filename=name,kind=kind,number=number,vendor=vendor,amount=amount,po_ref=po_ref,lines=lines,financials=financials)
+
+def ocr_page(png):
+ try:result=subprocess.run(['tesseract','stdin','stdout','tsv'],input=png,capture_output=True,timeout=18,check=True)
+ except (subprocess.TimeoutExpired,subprocess.CalledProcessError):raise HTTPException(422,'OCR processing failed or exceeded resource limits')
+ lines={};confidences=[]
+ for row in result.stdout.decode('utf-8',errors='replace').splitlines()[1:]:
+  columns=row.split('\t',11)
+  if len(columns)==12 and columns[11].strip():
+   lines.setdefault(tuple(columns[1:5]),[]).append(columns[11].strip())
+   try:
+    confidence=float(columns[10])
+    if confidence>=0:confidences.append(confidence/100)
+   except ValueError:pass
+ return '\n'.join(' '.join(words) for words in lines.values()),statistics.mean(confidences) if confidences else 0.0
 
 @app.get('/',response_class=HTMLResponse)
 def page():return (BASE/'static'/'index.html').read_text()
@@ -93,23 +126,21 @@ async def upload(request:Request,file:UploadFile=File(...)):
   if name.lower().endswith('.pdf'):
    d=fitz.open(stream=raw,filetype='pdf')
    if len(d)>12:raise HTTPException(422,'PDF limited to 12 pages')
-   parts=[]
+   parts=[];ocr_confidences=[];used_ocr=False
    for page in d:
     page_text=page.get_text()
     if len(page_text.strip())<25:
      import shutil
      if not shutil.which('tesseract'):raise HTTPException(422,'This scanned PDF requires Tesseract OCR; install tesseract or provide a digital PDF')
      png=page.get_pixmap(matrix=fitz.Matrix(1.5,1.5)).tobytes('png')
-     try:
-      result=subprocess.run(['tesseract','stdin','stdout'],input=png,capture_output=True,timeout=18,check=True)
-      page_text=result.stdout.decode('utf-8',errors='replace')
-     except (subprocess.TimeoutExpired,subprocess.CalledProcessError):raise HTTPException(422,'OCR processing failed or exceeded resource limits')
+     page_text,ocr_confidence=ocr_page(png);ocr_confidences.append(ocr_confidence);used_ocr=True
     parts.append(page_text)
-   text='\n'.join(parts);d.close()
-  else:text=raw.decode('utf-8')
+   text='\n'.join(parts);d.close();method='ocr' if used_ocr else 'digital_pdf';confidence=min(ocr_confidences) if ocr_confidences else 1.0
+   if used_ocr and confidence<float(os.environ.get('NXZENAI_OCR_MIN_CONFIDENCE','0.80')):raise HTTPException(422,f'OCR confidence {confidence:.1%} is below the configured human-review threshold')
+  else:text=raw.decode('utf-8');method='digital_text';confidence=1.0
  except HTTPException:raise
  except Exception:raise HTTPException(422,'Cannot read document')
- obj=extract(text,name)
+ obj=extract(text,name,method,confidence)
  digest=hashlib.sha256(raw).hexdigest()
  try:
   with connect() as c:
@@ -122,6 +153,7 @@ async def upload(request:Request,file:UploadFile=File(...)):
    c.execute('INSERT INTO document_originals(document_id,filename,content_type,sha256,size,content) VALUES(?,?,?,?,?,?)',(obj['id'],obj['filename'],file.content_type or 'application/octet-stream',digest,len(raw),raw))
    c.execute('INSERT INTO document_actors(document_id,actor) VALUES(?,?)',(obj['id'],request.state.user))
    c.execute('INSERT INTO source_evidence VALUES(?,?)',(obj['id'],text[:40000]))
+   f=obj['financials'];c.execute('INSERT INTO document_financials(document_id,subtotal,tax,freight,discount,misc_charges,reconciled_total,extraction_method,extraction_confidence,template_version) VALUES(?,?,?,?,?,?,?,?,?,?)',(obj['id'],f['subtotal'],f['tax'],f['freight'],f['discount'],f['misc_charges'],f['reconciled_total'],f['extraction_method'],f['extraction_confidence'],f['template_version']))
    c.commit()
  except sqlite3.IntegrityError:
   raise HTTPException(409,'Document number already exists for this supplier')
@@ -229,8 +261,9 @@ def detail(document_id:int):
  with connect() as c:
   source=c.execute('SELECT extracted_text FROM source_evidence WHERE document_id=?',(document_id,)).fetchone()
   original=c.execute('SELECT filename,content_type,sha256,size,created FROM document_originals WHERE document_id=?',(document_id,)).fetchone()
+  financials=c.execute('SELECT * FROM document_financials WHERE document_id=?',(document_id,)).fetchone()
   links=[dict(x) for x in c.execute('SELECT source_document_id,target_document_id,relation,created FROM document_links WHERE source_document_id=? OR target_document_id=? ORDER BY id',(document_id,document_id))]
- return {'document':doc,'lines':line_items(document_id),'match':matching(doc,get_all()),'history':history,'source_text':source[0] if source else 'Original extraction unavailable for older records','original':dict(original) if original else None,'relationships':links}
+ return {'document':doc,'lines':line_items(document_id),'financials':dict(financials) if financials else None,'match':matching(doc,get_all()),'history':history,'source_text':source[0] if source else 'Original extraction unavailable for older records','original':dict(original) if original else None,'relationships':links}
 
 @app.get('/api/documents/{document_id}/original')
 def original_document(document_id:int,request:Request):

@@ -16,7 +16,7 @@ def localized_png(rgb,defect):
  return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
 
 def setup(tmp_path,monkeypatch):
- monkeypatch.setenv('APP_DB',str(tmp_path/'qv.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp_path/'creds'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD','SecureTestPassword!123')
+ monkeypatch.setenv('APP_DB',str(tmp_path/'qv.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp_path/'creds'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD','SecureTestPassword!123');monkeypatch.setenv('NXZENAI_INTEGRATION_KEY','quality-test-integration-key-123456789')
  sys.path.insert(0,str(Path(__file__).parents[1]));sys.modules.pop('app',None);module=importlib.import_module('app');return module,TestClient(module.app)
 def login(client,user='admin',password='SecureTestPassword!123'):
  assert client.post('/api/auth/login',json={'username':user,'password':password}).status_code==200
@@ -31,6 +31,8 @@ def test_reference_analysis_review_export_and_persistence(tmp_path,monkeypatch):
  assert reviewer.get('/api/export.csv').status_code==200
  assert TestClient(module.app).get('/api/inspections').status_code==401
  assert c.get(f"/api/inspections/{sample['id']}").json()['inspection']['status']=='accepted'
+ contract=c.get('/api/integration/v1/inspections',headers={'X-NxZenAI-Integration-Key':'quality-test-integration-key-123456789'});assert contract.status_code==200 and contract.json()['inspections'][0]['status']=='accepted'
+ assert c.get('/api/integration/v1/inspections').status_code==401
  restarted=TestClient(importlib.reload(module).app);login(restarted);assert restarted.get(f"/api/inspections/{sample['id']}").json()['inspection']['status']=='accepted'
 
 def test_invalid_duplicate_and_mismatch_inputs(tmp_path,monkeypatch):
@@ -47,3 +49,10 @@ def test_localized_difference_evidence_requires_human_review(tmp_path,monkeypatc
  assert result.status_code==200;body=result.json();assert body['result']=='needs_investigation';assert body['confidence'] is None
  assert body['evidence']['changed_area_pct']>=.1 and body['evidence']['human_review_required'] is True and body['evidence']['bounding_box']
  mask=c.get(f"/api/inspections/{body['id']}/evidence.pgm");assert mask.status_code==200 and mask.content.startswith(b'P5\n16 16\n255\n')
+
+def test_capture_profile_rejects_bad_quality_and_controls_thresholds(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);login(c)
+ profile=c.post('/api/capture-profiles',json={'name':'Controlled cell','min_brightness':90,'max_brightness':110,'min_contrast':0,'pixel_threshold':20,'area_threshold_pct':0.2,'max_shift':4,'version':'pilot-1'});assert profile.status_code==200,profile.text;pid=profile.json()['id']
+ accepted=c.post('/api/inspections',data={'product':'Bearing','batch':'REF','line':'Cell 1','capture_profile_id':pid},files={'image':('reference.png',png((100,100,100)),'image/png')});assert accepted.status_code==200,accepted.text
+ rejected=c.post('/api/inspections',data={'product':'Bearing','batch':'DARK','line':'Cell 1','capture_profile_id':pid},files={'image':('dark.png',png((20,20,20)),'image/png')});assert rejected.status_code==422 and 'outside capture profile' in rejected.text
+ assert accepted.json()['evidence']['capture_profile_id']==pid and accepted.json()['evidence']['capture_quality']['brightness']==100

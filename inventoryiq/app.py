@@ -45,6 +45,7 @@ def conn():
  c.execute('CREATE TABLE IF NOT EXISTS integration_imports(id INTEGER PRIMARY KEY AUTOINCREMENT,source_system TEXT NOT NULL,source_type TEXT NOT NULL,source_id TEXT NOT NULL,source_fingerprint TEXT NOT NULL,target_key TEXT NOT NULL,idempotency_key TEXT NOT NULL UNIQUE,correlation_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ("processing","committed","failed")),request_json TEXT NOT NULL,response_json TEXT,error TEXT,actor TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(source_system,source_id,target_key))')
  c.execute('CREATE TABLE IF NOT EXISTS supplier_material_mappings(id INTEGER PRIMARY KEY AUTOINCREMENT,sku_id INTEGER NOT NULL REFERENCES skus(id),supplier TEXT NOT NULL,supplier_key TEXT NOT NULL,reason TEXT NOT NULL,approved_by TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(sku_id,supplier_key))')
  c.execute('CREATE TABLE IF NOT EXISTS receipt_supplier_exceptions(id INTEGER PRIMARY KEY AUTOINCREMENT,source_id TEXT NOT NULL,source_fingerprint TEXT NOT NULL,sku_id INTEGER NOT NULL REFERENCES skus(id),supplier TEXT NOT NULL,supplier_key TEXT NOT NULL,reason TEXT NOT NULL,approved_by TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(source_fingerprint,sku_id,supplier_key))')
+ c.execute('CREATE TABLE IF NOT EXISTS confirmed_purchase_orders(id INTEGER PRIMARY KEY AUTOINCREMENT,source_system TEXT NOT NULL,po_number TEXT NOT NULL,po_key TEXT NOT NULL,sku_id INTEGER NOT NULL REFERENCES skus(id),supplier TEXT NOT NULL,supplier_key TEXT NOT NULL,ordered_qty REAL NOT NULL CHECK(ordered_qty>0),received_qty REAL NOT NULL DEFAULT 0 CHECK(received_qty>=0),status TEXT NOT NULL CHECK(status IN ("confirmed","closed","cancelled")),source_fingerprint TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(source_system,po_key,sku_id))')
  c.commit();return c
 
 def event(c,actor,name,entity,id):c.execute('INSERT INTO audit(actor,event,entity,entity_id) VALUES(?,?,?,?)',(actor,name,entity,id))
@@ -86,7 +87,7 @@ def detail(c,id):
  coverage=round(onhand/use,1) if use>0 else None
  reorder=math.ceil(item['lead_days']*use+item['safety_stock'])
  approved_requests=c.execute('SELECT COALESCE(SUM(qty),0) FROM requisitions WHERE sku_id=? AND status="approved"',(id,)).fetchone()[0]
- incoming=0
+ incoming=round(c.execute('SELECT COALESCE(SUM(MAX(ordered_qty-received_qty,0)),0) FROM confirmed_purchase_orders WHERE sku_id=? AND status="confirmed"',(id,)).fetchone()[0],4)
  available=onhand+incoming
  suggested=max(0,reorder-available)
  if suggested:suggested=max(item['min_order'],math.ceil(suggested/item['min_order'])*item['min_order'])
@@ -329,6 +330,60 @@ def docflow_preview(request:Request):
  return {'receipts':docs,'notes':'Preview-only until explicitly imported through the authenticated DocFlow v1 contract.'}
 class ImportGRN(BaseModel):
  document_id:int
+class MasterMaterial(BaseModel):
+ sku:str=Field(min_length=1,max_length=80,pattern=r'^[A-Za-z0-9_.-]+$');name:str=Field(min_length=2,max_length=160);category:str=Field(min_length=1,max_length=100);unit:str=Field(min_length=1,max_length=30);unit_cost:float=Field(ge=0);supplier:str=Field(min_length=2,max_length=160);lead_days:int=Field(ge=1,le=3650);safety_stock:float=Field(ge=0);min_order:float=Field(gt=0);location:str=Field(min_length=1,max_length=120);alternate_suppliers:list[str]=[]
+class MasterImport(BaseModel):lines:list[MasterMaterial]
+@app.post('/api/materials/master/import')
+def import_material_master(payload:MasterImport,request:Request):
+ require_roles(request,'admin','reviewer')
+ if not payload.lines or len(payload.lines)>5000:raise HTTPException(422,'Master import must contain 1 to 5000 materials')
+ with conn() as c:
+  c.execute('BEGIN IMMEDIATE');created=mappings=0
+  try:
+   for line in payload.lines:
+    existing=c.execute('SELECT * FROM skus WHERE sku=?',(line.sku,)).fetchone()
+    if existing:
+     if reference_key(existing['supplier'])!=reference_key(line.supplier):raise HTTPException(409,f'Existing material {line.sku} has a different governed supplier')
+     sku_id=existing['id']
+    else:
+     sku_id=c.execute('INSERT INTO skus(sku,name,category,unit,unit_cost,supplier,lead_days,safety_stock,min_order,location) VALUES(?,?,?,?,?,?,?,?,?,?)',(line.sku,line.name,line.category,line.unit,line.unit_cost,line.supplier,line.lead_days,line.safety_stock,line.min_order,line.location)).lastrowid;created+=1;event(c,request.state.user,'imported governed material master','sku',sku_id)
+    for supplier in line.alternate_suppliers:
+     supplier=supplier.strip()
+     if not supplier:continue
+     cur=c.execute('INSERT OR IGNORE INTO supplier_material_mappings(sku_id,supplier,supplier_key,reason,approved_by) VALUES(?,?,?,?,?)',(sku_id,supplier,reference_key(supplier),'Approved material-master import',request.state.user));mappings+=cur.rowcount
+   c.commit()
+  except Exception:c.rollback();raise
+ return {'created':created,'supplier_mappings_created':mappings,'materials_processed':len(payload.lines)}
+
+class ConfirmedPOLine(BaseModel):
+ source_system:str=Field(min_length=2,max_length=80);po_number:str=Field(min_length=1,max_length=100);sku:str=Field(min_length=1,max_length=80);supplier:str=Field(min_length=2,max_length=160);ordered_qty:float=Field(gt=0);status:str='confirmed';source_fingerprint:str=Field(min_length=16,max_length=128)
+class ConfirmedPOImport(BaseModel):lines:list[ConfirmedPOLine]
+@app.post('/api/purchase-orders/confirmed/import')
+def import_confirmed_orders(payload:ConfirmedPOImport,request:Request):
+ require_roles(request,'admin','reviewer')
+ if not payload.lines or len(payload.lines)>10000:raise HTTPException(422,'Confirmed PO import must contain 1 to 10000 lines')
+ with conn() as c:
+  c.execute('BEGIN IMMEDIATE');created=replayed=0
+  try:
+   known={row['sku']:dict(row) for row in c.execute('SELECT * FROM skus')}
+   for line in payload.lines:
+    if line.status not in ('confirmed','closed','cancelled'):raise HTTPException(422,'Invalid confirmed purchase-order status')
+    if line.sku not in known:raise HTTPException(422,f'Unknown SKU: {line.sku}')
+    material=known[line.sku]
+    if reference_key(line.supplier)!=reference_key(material['supplier']) and not c.execute('SELECT 1 FROM supplier_material_mappings WHERE sku_id=? AND supplier_key=?',(material['id'],reference_key(line.supplier))).fetchone():raise HTTPException(422,f'Purchase-order supplier is not governed for {line.sku}')
+    existing=c.execute('SELECT * FROM confirmed_purchase_orders WHERE source_system=? AND po_key=? AND sku_id=?',(line.source_system,reference_key(line.po_number),material['id'])).fetchone()
+    values=(line.supplier,reference_key(line.supplier),line.ordered_qty,line.status,line.source_fingerprint)
+    if existing:
+     if (existing['supplier'],existing['supplier_key'],existing['ordered_qty'],existing['status'],existing['source_fingerprint'])!=values:raise HTTPException(409,f'Confirmed purchase order changed after import: {line.po_number}/{line.sku}')
+     replayed+=1;continue
+    item=c.execute('INSERT INTO confirmed_purchase_orders(source_system,po_number,po_key,sku_id,supplier,supplier_key,ordered_qty,status,source_fingerprint,actor) VALUES(?,?,?,?,?,?,?,?,?,?)',(line.source_system,line.po_number,reference_key(line.po_number),material['id'],*values,request.state.user)).lastrowid;created+=1;event(c,request.state.user,'imported confirmed purchase-order line','confirmed_po',item)
+   c.commit()
+  except Exception:c.rollback();raise
+ return {'created':created,'idempotent_replays':replayed,'processed':len(payload.lines)}
+
+@app.get('/api/purchase-orders/confirmed')
+def confirmed_orders():
+ with conn() as c:return [dict(x) for x in c.execute('SELECT p.*,s.sku FROM confirmed_purchase_orders p JOIN skus s ON s.id=p.sku_id ORDER BY p.id DESC')]
 class SupplierMapping(BaseModel):
  supplier:str=Field(min_length=2,max_length=160)
  reason:str=Field(min_length=5,max_length=500)
@@ -384,11 +439,23 @@ def docflow_import(payload:ImportGRN,request:Request):
    if not governed and not exception:mismatches.append(line['sku'])
   if mismatches:
    error='Receipt supplier is not governed for materials: '+', '.join(sorted(mismatches));c.execute('UPDATE integration_imports SET status="failed",error=?,updated=CURRENT_TIMESTAMP WHERE id=?',(error,import_id));event(c,request.state.user,f'integration failed {correlation}: {error}','integration',import_id);c.commit();raise HTTPException(422,error)
+  confirmed=[]
+  for line in d['lines']:
+   material=known[line['sku']];order=c.execute('SELECT * FROM confirmed_purchase_orders WHERE po_key=? AND sku_id=? AND status="confirmed" ORDER BY id LIMIT 1',(reference_key(d.get('po_ref','')),material['id'])).fetchone()
+   if not order:
+    if os.environ.get('NXZENAI_REQUIRE_CONFIRMED_PO')=='1':
+     error=f'No confirmed purchase-order line for {d.get("po_ref","")}/{line["sku"]}';c.execute('UPDATE integration_imports SET status="failed",error=?,updated=CURRENT_TIMESTAMP WHERE id=?',(error,import_id));event(c,request.state.user,f'integration failed {correlation}: {error}','integration',import_id);c.commit();raise HTTPException(422,error)
+    continue
+   if order['supplier_key']!=supplier_key:raise HTTPException(422,f'Confirmed purchase-order supplier differs for {line["sku"]}')
+   if order['received_qty']+line['quantity']>order['ordered_qty']+.0001:raise HTTPException(409,f'Receipt exceeds confirmed purchase-order quantity for {line["sku"]}')
+   confirmed.append((order,line['quantity']))
   movement_ids=[]
   for line in d['lines']:
    sku_id=known[line['sku']]['id'];ref=f'DOCFLOW-{d["source_fingerprint"][:20]}-{line["sku"]}'
    movement_id=c.execute('INSERT INTO movements(sku_id,kind,qty,reference,reference_key,actor) VALUES(?,"receipt",?,?,?,?)',(sku_id,line['quantity'],ref,reference_key(ref),request.state.user)).lastrowid
    movement_ids.append(movement_id);event(c,request.state.user,f'import approved DocFlow receipt correlation={correlation}','movement',movement_id)
+  for order,quantity in confirmed:
+   received=order['received_qty']+quantity;status='closed' if received>=order['ordered_qty']-.0001 else 'confirmed';c.execute('UPDATE confirmed_purchase_orders SET received_qty=?,status=?,updated=CURRENT_TIMESTAMP WHERE id=?',(received,status,order['id']))
   response={'import_id':import_id,'imported':len(d['lines']),'document_id':payload.document_id,'movement_ids':movement_ids,'source_id':d['source_id'],'source_fingerprint':d['source_fingerprint'],'correlation_id':correlation,'status':'committed','idempotent_replay':False}
   c.execute('UPDATE integration_imports SET status="committed",response_json=?,updated=CURRENT_TIMESTAMP WHERE id=?',(json.dumps(response,sort_keys=True),import_id));event(c,request.state.user,f'integration committed correlation={correlation}','integration',import_id)
   c.commit()
@@ -432,6 +499,14 @@ def import_consumption(x:ProductionUsage,request:Request):
 def integration_history(request:Request):
  require_roles(request,'admin','operator','reviewer')
  with conn() as c:return [dict(x) for x in c.execute('SELECT id,source_system,source_type,source_id,source_fingerprint,target_key,correlation_id,status,error,actor,created,updated,response_json FROM integration_imports ORDER BY id DESC LIMIT 200')]
+
+@app.get('/api/forecast/evaluation.csv')
+def forecast_evaluation():
+ with conn() as c:
+  rows=[]
+  for material in c.execute('SELECT id,sku FROM skus ORDER BY sku'):
+   result=forecast(c,material['id']);rows.append({'sku':material['sku'],'ready':result.get('ready',False),'observations':result.get('observations',0),'selected_model':result.get('model',''),'validation_mae':result.get('validation_mae',''),'naive_baseline_mae':result.get('baseline_mae',''),'customer_validation':'PENDING'})
+ output=io.StringIO();fields=['sku','ready','observations','selected_model','validation_mae','naive_baseline_mae','customer_validation'];writer=csv.DictWriter(output,fieldnames=fields);writer.writeheader();writer.writerows(rows);return StreamingResponse(iter([output.getvalue()]),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="inventory-forecast-evaluation.csv"'})
 
 from security import install_security
 audit_event=install_security(app,DB,BASE)

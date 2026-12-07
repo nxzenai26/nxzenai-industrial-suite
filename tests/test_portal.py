@@ -84,6 +84,13 @@ def test_inventory_requisition_decision_uses_explicit_approval_permission():
   assert not portal._can_proxy({"role":role,"products":["inventory"]},"inventory",path,"POST"),role
  assert not portal._can_proxy({"role":"reviewer","products":["docflow"]},"inventory",path,"POST")
 
+def test_pilot_governance_routes_use_existing_review_permissions():
+ for path in ("api/materials/master/import","api/purchase-orders/confirmed/import"):
+  assert portal._can_proxy({"role":"reviewer","products":["inventory"]},"inventory",path,"POST")
+  assert not portal._can_proxy({"role":"operator","products":["inventory"]},"inventory",path,"POST")
+ assert portal._can_proxy({"role":"reviewer","products":["quality"]},"quality","api/capture-profiles","POST")
+ assert not portal._can_proxy({"role":"operator","products":["quality"]},"quality","api/capture-profiles","POST")
+
 def test_isolated_demo_identity_preparation_uses_secure_existing_flows(tmp_path):
  from prepare_client_demo import DEMO_USERS,prepare
  target=tmp_path/"isolated"/"platform.db";passwords={name:f"Secure-{name.title()}-Password-2026!" for name in ("super_admin","operator","reviewer","viewer")}

@@ -42,6 +42,10 @@ def _can_proxy(s,product,path,method):
  # product backend's transactional maker-checker enforcement.
  if product=="inventory" and lowered.startswith("api/requisitions/") and lowered.endswith("/decision"):
   return "inventory.requisitions.approve" in permissions
+ if product=="inventory" and lowered in ("api/materials/master/import","api/purchase-orders/confirmed/import"):
+  return "inventory.requisitions.approve" in permissions
+ if product=="quality" and lowered=="api/capture-profiles":
+  return "quality.inspections.review" in permissions
  if any(x in lowered for x in ("approve","review","acknowledge")):return any(x.endswith((".approve",".review")) for x in available)
  return any(x.endswith((".create",".manage")) for x in available)
 def _set_session(response,token,csrf):

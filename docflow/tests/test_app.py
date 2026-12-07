@@ -150,3 +150,15 @@ def test_same_number_po_resolves_by_normalized_supplier():
  match=client.get(f"/api/documents/{invoice.json()['id']}/match").json();assert match['result']=='matched' and match['po_id']==po_b.json()['id']
  comparison=client.get(f"/api/documents/{invoice.json()['id']}/comparison").json();assert comparison['po']['id']==po_b.json()['id'] and comparison['rows'][0]['po_price']==12
  exported=list(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)));assert next(row for row in exported if row['id']==str(po_b.json()['id']))['vendor'].startswith("'=")
+
+def test_structured_charges_reconcile_and_template_override(monkeypatch,tmp_path):
+ login()
+ body='Invoice Number: INV-CHARGES-1\nVendor: Pilot Supplier\nPO Ref: PO-CHARGES-1\nItem: TAX-1 | Qty: 2 | Unit Price: 100\nTax: 18\nFreight: 10\nDiscount: 5\nMisc Charges: 2\nTotal Amount: 225'
+ parsed=__import__('app').extract(body,'charges.txt')
+ assert parsed['financials']=={'subtotal':200.0,'tax':18.0,'freight':10.0,'discount':5.0,'misc_charges':2.0,'reconciled_total':225.0,'extraction_method':'digital_text','extraction_confidence':1.0,'template_version':'builtin-v1'}
+ bad=body.replace('Total Amount: 225','Total Amount: 224')
+ assert client.post('/api/documents/upload',files={'file':('bad-charges.txt',bad.encode(),'text/plain')}).status_code==422
+ template=tmp_path/'template.json';template.write_text('{"version":"pilot-1","fields":{"vendor":"Maker\\\\s*[:=]\\\\s*(.+)"}}')
+ monkeypatch.setenv('NXZENAI_DOCFLOW_TEMPLATE_FILE',str(template))
+ custom=body.replace('Vendor: Pilot Supplier','Maker: Pilot Supplier')
+ assert __import__('app').extract(custom,'custom.txt')['financials']['template_version']=='pilot-1'

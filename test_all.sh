@@ -11,4 +11,4 @@ for app in docflow industrial-copilot inventoryiq qualityvision knowledge-assist
   (cd "$app" && "$SUITE_PYTHON" -m pytest -q tests)
 done
 echo "\n=== Testing suite launchpad ==="
-"$SUITE_PYTHON" -m pytest -q tests/test_portal.py tests/test_csv_security.py
+"$SUITE_PYTHON" -m pytest -q tests/test_portal.py tests/test_csv_security.py tests/test_pilot_deployment.py
