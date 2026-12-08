@@ -10,12 +10,12 @@ from platform_security import LEGACY_ROLE, PRODUCTS, ROLES, PlatformStore, permi
 from shared.gateway_identity import HEADER, issue
 
 PRODUCT_CONFIG={
- "docflow":("DocFlow","Procurement evidence, matching and guarded approvals.",os.environ.get("NXZENAI_DOCFLOW_INTERNAL_URL","http://127.0.0.1:8101")),
- "copilot":("Industrial Copilot","Production KPIs, OEE, downtime and corrective actions.",os.environ.get("NXZENAI_COPILOT_INTERNAL_URL","http://127.0.0.1:8102")),
- "inventory":("InventoryIQ","Stock ledger, replenishment and integration reconciliation.",os.environ.get("NXZENAI_INVENTORY_INTERNAL_URL","http://127.0.0.1:8103")),
- "quality":("QualityVision","Reference comparison with mandatory human review.",os.environ.get("NXZENAI_QUALITY_INTERNAL_URL","http://127.0.0.1:8104")),
- "maintenance":("Predictive Maintenance","Statistical anomalies, alerts and work orders.",os.environ.get("NXZENAI_MAINTENANCE_INTERNAL_URL","http://127.0.0.1:8106")),
- "energy":("Energy Intelligence","Meter intervals, demand, estimated cost and actions.",os.environ.get("NXZENAI_ENERGY_INTERNAL_URL","http://127.0.0.1:8107"))}
+ "docflow":("DocFlow","Streamline procurement documents with extraction, matching, approvals, and traceable evidence.",os.environ.get("NXZENAI_DOCFLOW_INTERNAL_URL","http://127.0.0.1:8101")),
+ "copilot":("Industrial Copilot","Turn production data into clear KPIs, loss insights, and trackable corrective actions.",os.environ.get("NXZENAI_COPILOT_INTERNAL_URL","http://127.0.0.1:8102")),
+ "inventory":("InventoryIQ","Improve stock visibility, replenishment decisions, and inventory reconciliation with data-driven insights.",os.environ.get("NXZENAI_INVENTORY_INTERNAL_URL","http://127.0.0.1:8103")),
+ "quality":("QualityVision","Compare inspection evidence, surface quality issues, and support consistent human-reviewed decisions.",os.environ.get("NXZENAI_QUALITY_INTERNAL_URL","http://127.0.0.1:8104")),
+ "maintenance":("Predictive Maintenance","Detect equipment risks early and convert anomalies into actionable maintenance workflows.",os.environ.get("NXZENAI_MAINTENANCE_INTERNAL_URL","http://127.0.0.1:8106")),
+ "energy":("Energy Intelligence","Monitor energy usage, demand, and cost patterns to uncover operational savings.",os.environ.get("NXZENAI_ENERGY_INTERNAL_URL","http://127.0.0.1:8107"))}
 AUDIENCE={"docflow":"docflow","copilot":"industrial-copilot","inventory":"inventoryiq","quality":"qualityvision","maintenance":"predictive-maintenance","energy":"energy-intelligence"}
 COOKIE="nxzenai_platform_session";CSRF_COOKIE="nxzenai_csrf";HOP={"connection","keep-alive","proxy-authenticate","proxy-authorization","te","trailers","transfer-encoding","upgrade","host","content-length","cookie",HEADER}
 ROOT=Path(__file__).resolve().parent
