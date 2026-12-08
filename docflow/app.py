@@ -74,26 +74,43 @@ def extract(text,name,extraction_method='digital_text',extraction_confidence=1.0
  amount_text=pick(pattern('total',r'^\s*(?:grand\s+total|total\s+amount|invoice\s+total|amount|total)\s*[:=₹$ ]+([0-9,]+(?:\.[0-9]{1,2})?)'))
  po_ref=pick(pattern('po_ref',r'(?:PO\s*(?:ref|reference|number|no\.?|#)|purchase\s+order\s+ref)\s*[:#=-]?\s*([A-Z0-9\-/]+)')) if kind!='PO' else number
  if not number or not vendor or (kind!='GRN' and not amount_text):raise HTTPException(422,'Required document fields missing (number, vendor, and total for PO/invoice)')
- lines=[]
+ lines=[];subtotal=Decimal('0')
  line_pattern=template.get('line_pattern') or r'^\s*(?:Item|Line)\s*[:#-]?\s*([A-Z0-9_.-]+)\s*\|\s*Qty\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\|\s*(?:Unit\s*Price|Price)\s*[:=]\s*([0-9,.]+))?\s*$'
  for m in re.finditer(line_pattern,text,re.I|re.M):
-  sku=m.group(1).upper();qty=float(m.group(2));price=float((m.group(3) or '0').replace(',',''))
-  if qty<=0 or price<0:raise HTTPException(422,'Invalid line-item quantity or unit price')
+  sku=m.group(1).upper();qty_value=Decimal(m.group(2));price_value=Decimal((m.group(3) or '0').replace(',',''))
+  if qty_value<=0 or price_value<0:raise HTTPException(422,'Invalid line-item quantity or unit price')
   if sku in [x['sku'] for x in lines]:raise HTTPException(422,'Duplicate SKU on document')
-  lines.append({'sku':sku,'quantity':qty,'unit_price':price})
+  subtotal+=qty_value*price_value
+  lines.append({'sku':sku,'quantity':float(qty_value),'unit_price':float(price_value)})
  if not lines:raise HTTPException(422,'No line items detected; use Item: SKU | Qty: 10 | Unit Price: 125.00')
- amount=float(amount_text.replace(',','')) if amount_text else 0.0
+ try:amount_decimal=Decimal(amount_text.replace(',','')) if amount_text else Decimal('0')
+ except InvalidOperation:raise HTTPException(422,'Invalid declared total amount')
  def charge(field_name,label):
-  value=pick(pattern(field_name,rf'(?:{label})\s*[:=₹$ ]+([0-9,]+(?:\.[0-9]{{1,2}})?)'),'0')
-  try:return Decimal(value.replace(',',''))
+  charge_pattern=pattern(field_name,rf'^\s*(?:{label})\s*[:=₹$ ]+([^\r\n]+?)\s*$')
+  matches=list(re.finditer(charge_pattern,text,re.I|re.M))
+  if len(matches)>1:raise HTTPException(422,f'Duplicate {field_name} field')
+  if not matches:return Decimal('0'),False
+  value=matches[0].group(1).strip()
+  if not re.fullmatch(r'[0-9,]+(?:\.[0-9]{1,2})?',value):raise HTTPException(422,f'Invalid {field_name} amount')
+  try:parsed=Decimal(value.replace(',',''))
   except InvalidOperation:raise HTTPException(422,f'Invalid {field_name} amount')
- tax=charge('tax','tax|gst|vat');freight=charge('freight','freight|shipping');discount=charge('discount','discount');misc=charge('misc_charges',r'misc(?:ellaneous)?\s+charges?|other\s+charges?')
- subtotal=sum(Decimal(str(x['quantity']))*Decimal(str(x['unit_price'])) for x in lines);reconciled=subtotal+tax+freight+misc-discount
+  if parsed<0:raise HTTPException(422,f'Invalid {field_name} amount')
+  return parsed,True
+ combined_tax,combined_present=charge('tax','tax|gst|vat')
+ cgst,cgst_present=charge('cgst','cgst');sgst,sgst_present=charge('sgst','sgst');igst,igst_present=charge('igst','igst');cess,cess_present=charge('cess','cess')
+ component_present=cgst_present or sgst_present or igst_present or cess_present
+ if combined_present and component_present:raise HTTPException(422,'Ambiguous tax structure: combined tax and component tax fields cannot coexist')
+ if igst_present and (cgst_present or sgst_present):raise HTTPException(422,'Ambiguous tax structure: IGST cannot coexist with CGST or SGST')
+ if cgst_present != sgst_present:raise HTTPException(422,'Incomplete tax structure: CGST and SGST must both be provided')
+ tax=combined_tax if combined_present else cgst+sgst+igst+cess
+ freight,_=charge('freight','freight|shipping');discount,_=charge('discount','discount');misc,_=charge('misc_charges',r'misc(?:ellaneous)?\s+charges?|other\s+charges?')
+ reconciled=subtotal+tax+freight+misc-discount
  if kind!='GRN':
-  if abs(reconciled-Decimal(str(amount)))>Decimal('0.01'):raise HTTPException(422,'Line subtotal plus taxes/freight/miscellaneous charges less discounts does not reconcile to declared total')
+  if abs(reconciled-amount_decimal)>Decimal('0.01'):raise HTTPException(422,'Line subtotal plus taxes/freight/miscellaneous charges less discounts does not reconcile to declared total')
  if kind!='PO' and not po_ref:raise HTTPException(422,'PO Ref required for invoice or GRN')
- financials={'subtotal':float(subtotal),'tax':float(tax),'freight':float(freight),'discount':float(discount),'misc_charges':float(misc),'reconciled_total':float(reconciled),'extraction_method':extraction_method,'extraction_confidence':extraction_confidence,'template_version':template['version']}
- return dict(filename=name,kind=kind,number=number,vendor=vendor,amount=amount,po_ref=po_ref,lines=lines,financials=financials)
+ tax_components={'combined':float(combined_tax),'cgst':float(cgst),'sgst':float(sgst),'igst':float(igst),'cess':float(cess)}
+ financials={'subtotal':float(subtotal),'tax':float(tax),'tax_components':tax_components,'freight':float(freight),'discount':float(discount),'misc_charges':float(misc),'reconciled_total':float(reconciled),'extraction_method':extraction_method,'extraction_confidence':extraction_confidence,'template_version':template['version']}
+ return dict(filename=name,kind=kind,number=number,vendor=vendor,amount=float(amount_decimal),po_ref=po_ref,lines=lines,financials=financials)
 
 def ocr_page(png):
  try:result=subprocess.run(['tesseract','stdin','stdout','tsv'],input=png,capture_output=True,timeout=18,check=True)
@@ -114,7 +131,12 @@ def page():return (BASE/'static'/'index.html').read_text()
 @app.get('/api/health')
 def health():return {'status':'healthy','service':'docflow'}
 @app.get('/api/documents')
-def docs():return get_all()
+def docs():
+ with connect() as c:
+  records=get_all(c)
+  for record in records:
+   if record['kind']=='GRN':record['receipt_value']=grn_receipt_value(record,records,c)
+  return records
 @app.post('/api/documents/upload')
 async def upload(request:Request,file:UploadFile=File(...)):
  require_roles(request,'admin','operator','uploader')
@@ -163,6 +185,17 @@ async def upload(request:Request,file:UploadFile=File(...)):
 def line_items(document_id,connection=None):
  if connection is not None:return [dict(x) for x in connection.execute('SELECT sku,quantity,unit_price FROM document_lines WHERE document_id=? ORDER BY sku',(document_id,))]
  with connect() as c:return [dict(x) for x in c.execute('SELECT sku,quantity,unit_price FROM document_lines WHERE document_id=? ORDER BY sku',(document_id,))]
+
+def grn_receipt_value(doc,all_docs,connection):
+ source=connection.execute('SELECT extracted_text FROM source_evidence WHERE document_id=?',(doc['id'],)).fetchone()
+ amount_supplied=source and re.search(r'^\s*(?:grand\s+total|total\s+amount|invoice\s+total|amount|total)\s*[:=₹$ ]+[0-9,]+(?:\.[0-9]{1,2})?\s*$',source[0],re.I|re.M)
+ if amount_supplied:return {'label':'Provided receipt value','amount':doc['amount'],'derived':False}
+ po=next((d for d in all_docs if d['kind']=='PO' and d['status']=='approved' and identity_key(d['number'])==identity_key(doc['po_ref']) and identity_key(d['vendor'])==identity_key(doc['vendor'])),None)
+ if not po:return {'label':'Not provided','amount':None,'derived':False}
+ po_lines={x['sku']:x for x in line_items(po['id'],connection)};receipt_lines=line_items(doc['id'],connection)
+ if not receipt_lines or any(x['sku'] not in po_lines or Decimal(str(po_lines[x['sku']]['unit_price']))<=0 for x in receipt_lines):return {'label':'Not provided','amount':None,'derived':False}
+ value=sum(Decimal(str(x['quantity']))*Decimal(str(po_lines[x['sku']]['unit_price'])) for x in receipt_lines)
+ return {'label':'Derived receipt value','amount':float(value),'derived':True}
 
 def matching(doc,all_docs,connection=None):
  if doc['kind']!='Invoice':return {'result':'not_applicable','reason':'Only invoices require three-way matching'}
