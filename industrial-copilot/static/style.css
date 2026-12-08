@@ -23,3 +23,6 @@ body{background:#f3f6fc}header{background:#0d1930;padding:17px max(3vw,22px)}mai
 @media(min-width:901px){body{padding-left:248px}header{position:fixed;inset:0 auto 0 0;width:248px;z-index:20;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:14px;padding:28px 20px}header .pill{margin:18px 0 6px}header a{display:block}main{margin:30px auto}}
 dialog{border:0;border-radius:16px;padding:0;box-shadow:0 25px 80px #07132755;max-width:520px;width:calc(100% - 32px)}dialog::backdrop{background:#071327aa}.decision-form{padding:24px}.decision-form textarea{width:100%;min-height:120px;margin-bottom:16px}.evidence-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px;background:#eef5ff;border-radius:10px;margin:12px 0}.role-hidden{display:none!important}
 .action-history{margin-top:10px;padding:10px 12px;border-left:3px solid #2878d5;background:#eef5ff;border-radius:8px}.action-history h3{margin:0 0 6px}.action-history p{display:block!important;margin:6px 0;padding:0!important;border:0!important}.action-history span{font-size:12px;color:#52637b}
+
+/* Inside the Industrial Suite gateway the legacy fixed header is hidden; drop its 248px desktop body offset so content aligns with the other tools. */
+body.nx-gateway{padding-left:0}

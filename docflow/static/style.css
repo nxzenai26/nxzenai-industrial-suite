@@ -24,3 +24,6 @@ body{background:#f3f6fc}header{background:#0d1930;padding:17px max(3vw,22px)}mai
 dialog{border:0;border-radius:16px;padding:0;box-shadow:0 25px 80px #07132755;max-width:520px;width:calc(100% - 32px)}dialog::backdrop{background:#071327aa}.decision-form{padding:24px}.decision-form textarea{width:100%;min-height:120px;margin-bottom:16px}.evidence-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px;background:#eef5ff;border-radius:10px;margin:12px 0}.role-hidden{display:none!important}
 #docrows td:nth-child(3),#docrows td:nth-child(4){white-space:nowrap;overflow-wrap:normal}
 @media(max-width:900px){.tablewrap>table{min-width:820px}}
+
+/* Inside the Industrial Suite gateway the legacy fixed header is hidden; drop its 248px desktop body offset so content aligns with the other tools. */
+body.nx-gateway{padding-left:0}
