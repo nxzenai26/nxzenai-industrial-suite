@@ -1,19 +1,17 @@
 # NxZenAI Industrial Suite — unified six-product client-demo candidate
 
-Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Secure local email/password authentication, invitation-bound registration, central product grants and signed internal identities are implemented. The suite starts fully offline. This remains a localhost client-demo candidate, not an enterprise-production release.
+Six FastAPI products are presented through one authenticated gateway at `http://localhost:8100`. Secure local email/password authentication, invitation-bound registration, central product grants and signed internal identities are implemented. After dependencies are installed and cached, the application runtime needs no external service; a first installation may require package access. This remains a localhost client-demo candidate, not an enterprise-production release.
 
-| Product | Port | Verified local-pilot scope |
-|---|---:|---|
-| DocFlow | 8101 | Procurement evidence, PO/GRN/invoice matching, exceptions and maker-checker |
-| Industrial Copilot | 8102 | Production CSV, KPI/OEE, downtime, actions and filtered reports |
-| InventoryIQ | 8103 | Materials, ledger, demand, replenishment, requisitions and integration reconciliation |
-| QualityVision | 8104 | Reference-image heuristic and independent human review |
-| Knowledge Assistant | 8105 | **Disabled in the standard client runtime due to its unresolved P1 quality gate; source and data are preserved** |
-| Predictive Maintenance | 8106 | Statistical anomalies, alerts and maintenance work orders |
-| Energy Intelligence | 8107 | kWh intervals, kW demand, estimated costs, anomalies and actions |
-| Industrial Training Hub | 8108 | Preserved but outside client scope and not started by the standard launcher |
+| Active product | Unified route | Verified local-pilot scope |
+|---|---|---|
+| DocFlow | `/docflow/` | Procurement evidence, PO/GRN/invoice matching, exceptions and maker-checker |
+| Industrial Copilot | `/copilot/` | Production CSV, KPI/OEE, downtime, actions and filtered reports |
+| InventoryIQ | `/inventory/` | Materials, ledger, demand, replenishment, requisitions and integration reconciliation |
+| QualityVision | `/quality/` | Reference-image heuristic and independent human review |
+| Predictive Maintenance | `/maintenance/` | Statistical anomalies, alerts and maintenance work orders |
+| Energy Intelligence | `/energy/` | kWh intervals, kW demand, estimated costs, anomalies and actions |
 
-The ports shown above are internal loopback listeners. Users enter only through `http://localhost:8100` and use `/docflow/`, `/copilot/`, `/inventory/`, `/quality/`, `/maintenance/`, and `/energy/`.
+Users enter only through `http://localhost:8100`. Knowledge Assistant and Training Hub remain preserved in source and data but are disabled in the standard runtime and navigation.
 
 ## Clean installation and first login
 
@@ -44,12 +42,13 @@ Do not expose the services to the public internet. Terminate with Ctrl+C.
 
 ## Reproducible synthetic demonstration
 
+Prepare only an isolated demo identity database outside the repository; the utility prompts separately for every password and never prints invitation tokens or passwords:
+
 ```bash
-.venv/bin/python prepare_synthetic_demo.py
-./demo_seed.sh
+.venv/bin/python prepare_client_demo.py --database /private/tmp/nxzenai-demo/platform.db
 ```
 
-`demo_seed.sh` silently asks for the demo reviewer password. It seeds only DocFlow, Copilot and InventoryIQ—the products with real HTTP integration contracts—and does not print the password. Follow `DEMO_GUIDE.md` for all eight products and the exact connected/manual handoff boundaries.
+Then use `release-docs/CLIENT_DEMO_RUNBOOK.md`. All product records are created through `http://localhost:8100` in an isolated extraction or disposable database set. The retired `demo_seed.sh` must not be used with the unified runtime.
 
 ## Verification commands
 
@@ -85,10 +84,9 @@ For recovery, stop the suite and back up all relevant SQLite databases as one re
 - Copilot is CSV-based and has no live MES/SCADA stream or conversational RCA model.
 - InventoryIQ is planning decision support, not autonomous purchasing or a validated enterprise optimizer.
 - QualityVision is a deterministic color-statistic reference comparison, not a trained defect classifier.
-- Knowledge Assistant is lexical/extractive and explicitly refuses insufficient evidence; no LLM or embeddings are used.
 - Predictive Maintenance is an univariate statistical baseline; no failure prediction or RUL is provided.
 - Energy costs are tariff estimates, not invoiced charges; savings require measured before/after evidence.
-- Training progress is local; Studio SSO and progress synchronization are unavailable.
+- Knowledge Assistant and Training Hub are inactive and outside the six-product client-demo scope.
 - Central local authentication and product grants are implemented for the unified gateway. Product data stores are organization-dedicated in this candidate, not row-level multi-tenant; deploy a separate database/service set per organization. MFA, email delivery, HA, certified DR and production security validation remain absent.
 
 Read `RELEASE_GATE.md`, `ACCEPTANCE_MATRIX.md`, and `MODULE_CONTRACTS.md` before pilot use.

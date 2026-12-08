@@ -1,0 +1,34 @@
+Product,Capability,Delivered status,Verification,Customer dependency,Decision
+Shared platform,Organization-dedicated databases,VERIFIED,"2/2 isolation/backup tests; 71/71 full suite",Dedicated state root and organization slug,CONDITIONAL GO
+Shared platform,Secure local secrets validation,VERIFIED,"Mode-0600 and minimum-length negative tests",Customer-managed secret lifecycle,CONDITIONAL GO
+Shared platform,Coordinated backup and new-target restore,VERIFIED,"Online SQLite backup; SHA-256; integrity check; restore refusal",Customer RPO/RTO exercise,CONDITIONAL GO
+Shared platform,TLS termination,DOCUMENTED,"Loopback-only proxy approach documented",Customer reverse proxy and certificate,NOT VERIFIED
+Shared platform,Protected existing records,VERIFIED,23/23 protected artifacts byte-identical,None,PASS
+DocFlow,Configurable extraction templates,VERIFIED,Focused template regression,Representative customer templates,CONDITIONAL GO
+DocFlow,Structured financial reconciliation,VERIFIED,"Tax/freight/discount/misc arithmetic and rejection test",Customer tax/charge corpus,CONDITIONAL GO
+DocFlow,Scanned PDF OCR confidence gate,IMPLEMENTED NOT EXECUTED,"Tesseract absent in verification environment",Tesseract plus sealed scan corpus,CONDITIONAL GO
+DocFlow,Original evidence and hash,VERIFIED,"12/12 clean-room; browser download integrity",Retention policy,GO
+DocFlow,Critical-field evaluation harness,VERIFIED SOFTWARE,"Harness imports into disposable state",Sealed corpus and >=95% result,PENDING
+Industrial Copilot,Authentication and deployment compatibility,VERIFIED,6/6 focused tests plus unified Chromium,None,GO
+Industrial Copilot,KPI/OEE/provenance/export,VERIFIED,"Existing regression and 12/12 connected workflow",Customer production-data mapping,CONDITIONAL GO
+Industrial Copilot,Inventory consumption contract,VERIFIED,"Exactly-once stage passed",Customer material factors,CONDITIONAL GO
+InventoryIQ,Governed material/supplier master import,VERIFIED,Positive and ungoverned-supplier negative tests,Approved customer master,CONDITIONAL GO
+InventoryIQ,Confirmed PO/on-order accounting,VERIFIED,"Idempotent replay and conflict tests",Customer PO adapter/feed,CONDITIONAL GO
+InventoryIQ,PO/GRN supplier and quantity reconciliation,VERIFIED,"Transactional code plus legacy integration regression",Strict mode and customer mapping,CONDITIONAL GO
+InventoryIQ,Exactly-once stock integrations,VERIFIED,"12/12 clean-room stages",Customer source contracts,GO
+InventoryIQ,Forecast vs naive backtest export,VERIFIED SOFTWARE,Chronological evaluation export,Untouched customer history,PENDING
+QualityVision,Capture profile and image-quality validation,VERIFIED,"Profile acceptance/rejection tests",Controlled camera/lighting SOP,CONDITIONAL GO
+QualityVision,Configurable registered comparison,VERIFIED,"4/4 product tests; browser review flow",Sealed labeled holdout,CONDITIONAL GO
+QualityVision,Human review and evidence,VERIFIED,"Maker-checker; image/mask integrity",Qualified reviewer process,GO
+QualityVision,QMS v1 reviewed-disposition contract,VERIFIED SOFTWARE,Authenticated contract test,Customer QMS adapter,PENDING
+QualityVision,Defect-classification performance,NOT CLAIMED,Labeled evaluator supplied,Customer labeled images,PENDING
+Predictive Maintenance,Operating-mode/load context,VERIFIED,Context preservation and contextual evidence test,Customer operating-state feed,CONDITIONAL GO
+Predictive Maintenance,Idempotent sensor ingestion,VERIFIED,"Exact replay; one stored reading",Customer historian adapter,GO
+Predictive Maintenance,Legacy detector-v2 behavior,VERIFIED,"Synthetic fixture and full regression",Customer event calibration,CONDITIONAL GO
+Predictive Maintenance,Alert/work-order traceability and CMMS contract,VERIFIED SOFTWARE,Authenticated contract and history tests,Customer CMMS adapter,PENDING
+Predictive Maintenance,Event precision/recall/false-alert evaluation,VERIFIED SOFTWARE,Read-only evaluator supplied,Sealed labeled event history,PENDING
+Energy Intelligence,Time-of-use tariff and billing components,VERIFIED,"Known TOU/demand/tax/adjustment result",Customer tariff schedule,CONDITIONAL GO
+Energy Intelligence,kWh/kW/reset/backfill correctness,VERIFIED,"4/4 focused tests and browser arithmetic",Meter data-quality agreement,GO
+Energy Intelligence,Interval provenance and meter contract,VERIFIED SOFTWARE,Source hash/name/mode and authenticated contract,Customer meter/EMS adapter,PENDING
+Energy Intelligence,Context-specific anomaly calibration,VERIFIED SOFTWARE,Configurable multiplier and mode-filtered history,Sealed incident labels,PENDING
+Energy Intelligence,Independent cost reconciliation harness,VERIFIED SOFTWARE,Decimal CSV reconciliation utility,Customer bills and tolerance,PENDING

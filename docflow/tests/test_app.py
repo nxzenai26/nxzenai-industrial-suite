@@ -1,7 +1,9 @@
 import os,sys, tempfile, pathlib, hashlib
 import fitz
 import csv,io
+import pytest
 from concurrent.futures import ThreadPoolExecutor
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 test_root=pathlib.Path(tempfile.mkdtemp())
 os.environ['APP_DB']=str(test_root/'test.db')
@@ -108,7 +110,14 @@ def test_unapproved_po_wrong_supplier_and_role_rejection():
     assert reviewer.post(f"/api/documents/{rejected_inv.json()['id']}/review",json={'status':'approved','note':'Must fail'}).status_code==409
     assert reviewer.post(f"/api/documents/{po.json()['id']}/review",json={'status':'approved','note':'Approve correct PO'}).status_code==200
     bad=text('wrong-supplier-grn.txt','GRN Number: GRN-WRONG\nVendor: Wrong Supplier\nPO Ref: PO-UNAPPROVED\nItem: U-1 | Qty: 5')
-    assert reviewer.post(f"/api/documents/{bad.json()['id']}/review",json={'status':'approved','note':'Must fail'}).status_code==409
+    denied=reviewer.post(f"/api/documents/{bad.json()['id']}/review",json={'status':'approved','note':'Must fail'})
+    assert denied.status_code==409 and 'supplier differs' in denied.json()['detail'].lower()
+    bad_detail=client.get(f"/api/documents/{bad.json()['id']}/detail").json()
+    assert bad_detail['document']['status']=='pending' and bad_detail['history']==[]
+    good=text('valid-supplier-grn.txt','GRN Number: GRN-CORRECT\nVendor: Correct Supplier\nPO Ref: PO-UNAPPROVED\nItem: U-1 | Qty: 5')
+    assert reviewer.post(f"/api/documents/{good.json()['id']}/review",json={'status':'approved','note':'Supplier verified'}).status_code==200
+    good_detail=client.get(f"/api/documents/{good.json()['id']}/detail").json()
+    assert good_detail['document']['status']=='approved' and good_detail['history'][0]['to_status']=='approved'
     assert client.post('/api/auth/users',json={'username':'uploader1','password':'StrongUploaderPassword2026!','role':'uploader'}).status_code==200
     uploader=TestClient(app);assert uploader.post('/api/auth/login',json={'username':'uploader1','password':'StrongUploaderPassword2026!'}).status_code==200
     assert uploader.post(f"/api/documents/{bad.json()['id']}/review",json={'status':'rejected','note':'Unauthorized'}).status_code==403
@@ -150,3 +159,56 @@ def test_same_number_po_resolves_by_normalized_supplier():
  match=client.get(f"/api/documents/{invoice.json()['id']}/match").json();assert match['result']=='matched' and match['po_id']==po_b.json()['id']
  comparison=client.get(f"/api/documents/{invoice.json()['id']}/comparison").json();assert comparison['po']['id']==po_b.json()['id'] and comparison['rows'][0]['po_price']==12
  exported=list(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)));assert next(row for row in exported if row['id']==str(po_b.json()['id']))['vendor'].startswith("'=")
+
+def test_structured_charges_reconcile_and_template_override(monkeypatch,tmp_path):
+ login()
+ body='Invoice Number: INV-CHARGES-1\nVendor: Pilot Supplier\nPO Ref: PO-CHARGES-1\nItem: TAX-1 | Qty: 2 | Unit Price: 100\nTax: 18\nFreight: 10\nDiscount: 5\nMisc Charges: 2\nTotal Amount: 225'
+ parsed=__import__('app').extract(body,'charges.txt')
+ assert parsed['financials']=={'subtotal':200.0,'tax':18.0,'tax_components':{'combined':18.0,'cgst':0.0,'sgst':0.0,'igst':0.0,'cess':0.0},'freight':10.0,'discount':5.0,'misc_charges':2.0,'reconciled_total':225.0,'extraction_method':'digital_text','extraction_confidence':1.0,'template_version':'builtin-v1'}
+ bad=body.replace('Total Amount: 225','Total Amount: 224')
+ assert client.post('/api/documents/upload',files={'file':('bad-charges.txt',bad.encode(),'text/plain')}).status_code==422
+ template=tmp_path/'template.json';template.write_text('{"version":"pilot-1","fields":{"vendor":"Maker\\\\s*[:=]\\\\s*(.+)"}}')
+ monkeypatch.setenv('NXZENAI_DOCFLOW_TEMPLATE_FILE',str(template))
+ custom=body.replace('Vendor: Pilot Supplier','Maker: Pilot Supplier')
+ assert __import__('app').extract(custom,'custom.txt')['financials']['template_version']=='pilot-1'
+
+def test_indian_gst_components_and_decimal_reconciliation():
+ extract=__import__('app').extract
+ cgst_sgst='Invoice Number: INV-GST-1\nVendor: GST Supplier\nPO Ref: PO-GST-1\nItem: GST-1 | Qty: 1 | Unit Price: 21180\nCGST: 1906.20\nSGST: 1906.20\nFreight: 1250\nGrand Total: 26242.40'
+ financials=extract(cgst_sgst,'cgst-sgst.txt')['financials']
+ assert financials['subtotal']==21180.0 and financials['tax']==3812.4 and financials['freight']==1250.0 and financials['reconciled_total']==26242.4
+ assert financials['tax_components']=={'combined':0.0,'cgst':1906.2,'sgst':1906.2,'igst':0.0,'cess':0.0}
+ igst='Invoice Number: INV-IGST-1\nVendor: Interstate Supplier\nPO Ref: PO-IGST-1\nItem: GST-2 | Qty: 1 | Unit Price: 1000.01\nIGST: 180.00\nCess: 2.25\nTotal Amount: 1182.26'
+ financials=extract(igst,'igst.txt')['financials']
+ assert financials['tax']==182.25 and financials['reconciled_total']==1182.26
+ assert financials['tax_components']=={'combined':0.0,'cgst':0.0,'sgst':0.0,'igst':180.0,'cess':2.25}
+
+def test_grn_receipt_value_is_derived_only_from_approved_matching_po():
+ login();reviewer=TestClient(app)
+ assert reviewer.post('/api/auth/login',json={'username':'reviewer1','password':'StrongReviewerPassword2026!'}).status_code==200
+ def text(name,body):return client.post('/api/documents/upload',files={'file':(name,body.encode(),'text/plain')})
+ po=text('po-26071.txt','Purchase Order Number: PO-26071\nVendor: Receipt Value Supplier\nItem: RV-1 | Qty: 1 | Unit Price: 21180\nTotal Amount: 21180')
+ assert reviewer.post(f"/api/documents/{po.json()['id']}/review",json={'status':'approved','note':'Price source approved'}).status_code==200
+ grn=text('grn-26071.txt','GRN Number: GRN-26071\nVendor: Receipt Value Supplier\nPO Ref: PO-26071\nItem: RV-1 | Qty: 1')
+ missing=text('grn-no-value.txt','GRN Number: GRN-NO-VALUE\nVendor: Unknown Supplier\nPO Ref: PO-NOT-AVAILABLE\nItem: UNKNOWN-1 | Qty: 1')
+ documents=client.get('/api/documents').json()
+ derived=next(x for x in documents if x['id']==grn.json()['id'])['receipt_value']
+ unavailable=next(x for x in documents if x['id']==missing.json()['id'])['receipt_value']
+ assert derived=={'label':'Derived receipt value','amount':21180.0,'derived':True}
+ assert unavailable=={'label':'Not provided','amount':None,'derived':False}
+
+def test_invalid_ambiguous_and_duplicate_tax_structures_are_rejected():
+ extract=__import__('app').extract
+ base='Invoice Number: INV-BAD-TAX\nVendor: GST Supplier\nPO Ref: PO-GST-1\nItem: GST-1 | Qty: 1 | Unit Price: 100\n{}\nTotal Amount: {}'
+ cases=[
+  ('CGST: 9\nSGST: 9','117.98'),
+  ('Tax: 18\nCGST: 9\nSGST: 9','118'),
+  ('IGST: 18\nCGST: 9\nSGST: 9','136'),
+  ('CGST: 9','109'),
+  ('Tax: 9\nTax: 9','118'),
+  ('CGST: 9\nCGST: 9\nSGST: 9','127'),
+  ('IGST: not-a-number','100'),
+ ]
+ for fields,total in cases:
+  with pytest.raises(HTTPException) as error:extract(base.format(fields,total),'invalid-tax.txt')
+  assert error.value.status_code==422

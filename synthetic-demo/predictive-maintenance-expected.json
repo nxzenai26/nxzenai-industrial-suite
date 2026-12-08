@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "detector_version": "seasonal-persistent-z/2.0",
+  "equipment_identifier": "PUMP-01",
+  "sensor": "vibration",
+  "unit": "mm/s",
+  "baseline_observations": 28,
+  "expected_anomaly_window": {
+    "start": "2026-11-19T02:30:00+00:00",
+    "end": "2026-11-19T04:30:00+00:00",
+    "severity": "critical"
+  },
+  "expected_alerts": 1,
+  "recovery_starts": "2026-11-19T05:30:00+00:00",
+  "capability_boundary": "Statistical anomaly detection only; no failure prediction or remaining-useful-life estimate."
+}

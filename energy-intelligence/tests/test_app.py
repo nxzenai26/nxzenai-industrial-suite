@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 PASSWORD='SecureTestPassword!123'
 def setup(tmp,monkeypatch):
- monkeypatch.setenv('APP_DB',str(tmp/'e.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp/'cred'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD',PASSWORD);sys.path.insert(0,str(Path(__file__).parents[1]));sys.modules.pop('app',None);m=importlib.import_module('app');c=TestClient(m.app);c.post('/api/auth/login',json={'username':'admin','password':PASSWORD});return m,c
+ monkeypatch.setenv('APP_DB',str(tmp/'e.db'));monkeypatch.setenv('APP_CREDENTIAL_FILE',str(tmp/'cred'));monkeypatch.setenv('NXZENAI_ADMIN_PASSWORD',PASSWORD);monkeypatch.setenv('NXZENAI_INTEGRATION_KEY','energy-test-integration-key-123456789');sys.path.insert(0,str(Path(__file__).parents[1]));sys.modules.pop('app',None);m=importlib.import_module('app');c=TestClient(m.app);c.post('/api/auth/login',json={'username':'admin','password':PASSWORD});return m,c
 def data(values,hours=None):
  hours=hours or list(range(len(values)));return ('timestamp,value,unit,demand_kw,production_units\n'+''.join(f'2026-01-01T{h:02d}:00:00+00:00,{v},kWh,,100\n' for h,v in zip(hours,values))).encode()
 def test_cumulative_cost_anomaly_reset_missing_export_restart(tmp_path,monkeypatch):
@@ -31,3 +31,11 @@ def test_alert_incident_traceability_and_action_meter_binding(tmp_path,monkeypat
  assert c.post(f'/api/meters/{first}/readings/import',files={'file':('energy.csv','\n'.join(rows)+'\n','text/csv')}).status_code==200
  alerts=c.get('/api/alerts').json();assert len(alerts)==2 and len({x['incident_id'] for x in alerts})==1 and all(x['incident_size']==2 for x in alerts)
  invalid=c.post('/api/actions',json={'meter_id':second,'alert_id':alerts[0]['id'],'title':'Review anomaly','owner':'Energy lead','note':'Synthetic evidence review'});assert invalid.status_code==422 and 'does not belong' in invalid.text
+
+def test_time_of_use_demand_tax_provenance_and_adapter_contract(tmp_path,monkeypatch):
+ _,c=setup(tmp_path,monkeypatch);meter=c.post('/api/meters',json={'identifier':'TOU-1','facility':'Pilot Facility','reading_type':'interval','expected_interval_min':60,'tariff_per_kwh':8,'tariff_schedule':[{'start_hour':0,'end_hour':12,'rate_per_kwh':5},{'start_hour':12,'end_hour':24,'rate_per_kwh':10}],'demand_charge_per_kw':100,'tax_pct':18,'fixed_adjustment':50,'anomaly_multiplier':2});assert meter.status_code==200,meter.text;mid=meter.json()['id']
+ rows=b'timestamp,value,unit,demand_kw,production_units,operating_mode\n2026-01-01T00:00:00+00:00,2,kWh,10,100,production\n2026-01-01T18:00:00+00:00,3,kWh,20,100,production\n';imported=c.post(f'/api/meters/{mid}/readings/import',files={'file':('tou.csv',rows,'text/csv')});assert imported.status_code==200,imported.text
+ detail=c.get(f'/api/meters/{mid}').json();assert detail['billing_estimate']=={'energy_charge':40.0,'peak_demand_kw':20.0,'demand_charge':2000.0,'fixed_adjustment':50.0,'tax':376.2,'estimated_total':2466.2,'status':'estimate_only'}
+ assert all(x['source_sha256'] and x['source_name']=='tou.csv' and x['operating_mode']=='production' for x in detail['readings'])
+ contract=c.get('/api/integration/v1/meters',headers={'X-NxZenAI-Integration-Key':'energy-test-integration-key-123456789'});assert contract.status_code==200 and contract.json()['meters'][0]['identifier']=='TOU-1'
+ assert c.get('/api/integration/v1/meters').status_code==401
